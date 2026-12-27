@@ -287,6 +287,7 @@ defmodule Bento.MagnetTest do
             %Magnet{info_hash: @raw, trackers: [:not_a_string]},
             %Magnet{info_hash: @raw, trackers: "not a list"},
             %Magnet{info_hash: @raw, keywords: ["two words"]},
+            %Magnet{info_hash: @raw, keywords: ["two\u3000words"]},
             %Magnet{info_hash: @raw, select_only: [-1]},
             %Magnet{info_hash: @raw, select_only: [3..1//-1]},
             %Magnet{info_hash: @raw, select_only: [0..6//2]},

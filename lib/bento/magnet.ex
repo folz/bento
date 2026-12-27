@@ -534,7 +534,8 @@ defmodule Bento.Magnet do
     words =
       Enum.map(keywords, fn
         word when is_binary(word) and word != "" ->
-          if word =~ ~r/\s/ do
+          # Split like parse/1 does, which also splits at Unicode whitespace.
+          if String.split(word) != [word] do
             raise MagnetError, message: "keywords must not contain whitespace: #{bound(word)}"
           end
 
