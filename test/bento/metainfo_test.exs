@@ -149,17 +149,40 @@ defmodule Bento.MetainfoTest do
     end
   end
 
-  # BEP-52 wants this reported before anything else that may be wrong.
+  # BEP-52 wants this checked before the other keys of the info dictionary.
   test "torrents of a newer meta version are refused as such" do
+    single = %{"length" => 1, "name" => "x", "piece length" => 16_384, "pieces" => <<0::160>>}
+    files = [%{"length" => 1, "path" => ["a"]}]
+    multi = single |> Map.delete("length") |> Map.put("files", files)
+    nines = &String.duplicate("9", &1)
+
+    for {version, shown} <- [
+          {"3", "3"},
+          {nines.(32), nines.(32)},
+          {nines.(33), nines.(32) <> "..."},
+          {nines.(1024), nines.(32) <> "..."}
+        ],
+        info <- [%{}, single, multi] do
+      info = Map.put(info, "meta version", String.to_integer(version))
+      data = Bento.encode!(%{"info" => info})
+      message = "Unsupported metainfo file: meta version #{shown}"
+
+      assert Bento.torrent(data) == {:error, message}
+      assert Metainfo.info_hash(data) == {:error, message}
+      assert Metainfo.info_hash_v2(data) == {:error, message}
+      assert Bento.magnet(data) == {:error, %Bento.MagnetError{message: message}}
+    end
+  end
+
+  test "only an integer above 2 is a newer meta version" do
     v1 = %{"length" => 1, "name" => "x", "piece length" => 16_384, "pieces" => <<0::160>>}
 
-    for info <- [%{"meta version" => 3}, Map.put(v1, "meta version", 3)] do
-      data = Bento.encode!(%{"info" => info})
-      error = {:error, "Unsupported metainfo file: meta version 3"}
+    for version <- [-3, 0, 1, 2, "3", [3]] do
+      data = Bento.encode!(%{"info" => Map.put(v1, "meta version", version)})
 
-      assert Bento.torrent(data) == error
-      assert Metainfo.info_hash(data) == error
-      assert Metainfo.info_hash_v2(data) == error
+      assert {:ok, _} = Bento.torrent(data)
+      assert {:ok, _} = Metainfo.info_hash(data)
+      assert {:ok, _} = Bento.magnet(data)
     end
   end
 

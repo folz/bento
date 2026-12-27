@@ -198,14 +198,25 @@ defmodule Bento.Metainfo do
     end
   end
 
-  defp check_version(info) do
+  # `Bento.Magnet.from_torrent/1` uses this as well.
+  @doc false
+  @spec check_version(OrderedDict.t()) ::
+          {:ok, OrderedDict.t()} | {:error, String.t()}
+  def check_version(info) do
     case OrderedDict.fetch(info, "meta version") do
       {:ok, version} when is_newer_version(version) -> newer_version(version)
       _ -> {:ok, info}
     end
   end
 
+  # The message has to stay short even if the version has 1024 digits.
   defp newer_version(version) do
+    version =
+      case Integer.to_string(version) do
+        <<digits::binary-size(32), _, _::binary>> -> digits <> "..."
+        digits -> digits
+      end
+
     {:error, "Unsupported metainfo file: meta version #{version}"}
   end
 

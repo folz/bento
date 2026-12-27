@@ -75,6 +75,7 @@ defmodule Bento.Magnet do
   """
 
   alias Bento.MagnetError
+  alias Bento.Metainfo
   alias Bento.OrderedDict
 
   @type select_item :: non_neg_integer() | Range.t()
@@ -668,16 +669,9 @@ defmodule Bento.Magnet do
 
   defp fetch_info(_other), do: invalid_metainfo("not a dictionary")
 
-  # BEP-52: "Implementations must check this field first and indicate that
-  # a torrent is of a newer version than they can handle".
   defp check_version(info) do
-    case OrderedDict.fetch(info, "meta version") do
-      {:ok, version} when is_integer(version) and version > 2 ->
-        message = "Unsupported metainfo file: meta version #{bound(version)}"
-        {:error, %MagnetError{message: message}}
-
-      _ ->
-        {:ok, info}
+    with {:error, message} <- Metainfo.check_version(info) do
+      {:error, %MagnetError{message: message}}
     end
   end
 
