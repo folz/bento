@@ -10,9 +10,10 @@ defmodule Bento.Metainfo do
 
   Unknown keys are ignored, except nonstandard "name.utf-8" and "path.utf-8", which are decoded.
 
-  The info dictionary has to follow BEP-3, except that names can have any
-  encoding. The `announce` key can be missing, as in trackerless torrents
-  (BEP-5).
+  `Bento.torrent/1` and `info/1` check that the info dictionary follows
+  BEP-3, except that names can have any encoding, and that symlinks need no
+  `length` and padding files no `path` (BEP-47). The `announce` key can be
+  missing, as in trackerless torrents (BEP-5).
   """
 
   defmodule SingleFile do
@@ -42,6 +43,10 @@ defmodule Bento.Metainfo do
   defmodule MultiFile do
     @moduledoc """
     A struct representing a multi-file torrent metainfo file.
+
+    The `files` include symlinks and padding files (BEP-47), but not the
+    `attr` that marks them. A symlink has no content, whatever its `length`,
+    which can be `nil`. The `path` of a padding file can be `[]`.
     """
 
     defstruct files: [%{path: [], length: nil, "path.utf-8": nil}],
@@ -53,7 +58,11 @@ defmodule Bento.Metainfo do
 
     @type t :: %__MODULE__{
             files: [
-              %{path: [String.t()], length: integer(), "path.utf-8": [String.t()]}
+              %{
+                path: [String.t()],
+                length: integer() | nil,
+                "path.utf-8": [String.t()] | nil
+              }
             ],
             "piece length": integer(),
             pieces: String.t(),

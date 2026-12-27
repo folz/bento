@@ -177,15 +177,25 @@ defmodule Bento.MetainfoTest do
     test "and names the rule of BEP-3 it breaks" do
       for {rule, infos} <- [
             {"info.name must be a string",
-             [Map.delete(@single, "name"), %{@single | "name" => 5}]},
+             [
+               Map.delete(@single, "name"),
+               %{@single | "name" => 5},
+               @single |> Map.delete("name") |> Map.put("name.utf-8", "x")
+             ]},
             {"info.\"piece length\" must be a positive integer",
              [
                Map.delete(@single, "piece length"),
                %{@single | "piece length" => 0},
+               %{@single | "piece length" => -16_384},
                %{@single | "piece length" => "16384"}
              ]},
             {"info.pieces must be a string",
-             [Map.delete(@single, "pieces"), %{@single | "pieces" => 5}]},
+             [
+               Map.delete(@single, "pieces"),
+               %{@single | "pieces" => 5},
+               # BEP-30
+               @single |> Map.delete("pieces") |> Map.put("root hash", <<0::160>>)
+             ]},
             {"info.pieces must have a 20-byte hash for each piece",
              [
                %{@single | "pieces" => ""},
@@ -198,12 +208,15 @@ defmodule Bento.MetainfoTest do
              [Map.put(@single, "files", [%{"length" => 1, "path" => ["a"]}])]},
             {"info.length must be a non-negative integer",
              [%{@single | "length" => -1}, %{@single | "length" => "1"}]},
-            {"info.files must be a list of dictionaries", [multi(%{}), multi(["a"])]},
+            {"info.files must be a list of dictionaries",
+             [multi(%{}), multi(["a"]), multi([%{"length" => 1, "path" => ["a"]}, "b"])]},
             {"the length of a file must be a non-negative integer",
              [
                multi([%{"path" => ["a"]}]),
                multi([%{"length" => -1, "path" => ["a"]}]),
-               multi([%{"attr" => "p", "path" => ["a"]}])
+               multi([%{"attr" => "p", "path" => ["a"]}]),
+               multi([%{"attr" => "l", "length" => -1, "path" => ["a"]}]),
+               multi([%{"length" => 1, "path" => ["a"]}, %{"path" => ["b"]}])
              ]},
             {"the path of a file must be a non-empty list of strings",
              [
@@ -211,7 +224,10 @@ defmodule Bento.MetainfoTest do
                multi([%{"length" => 1, "path" => []}]),
                multi([%{"length" => 1, "path" => "a"}]),
                multi([%{"length" => 1, "path" => ["a", 1]}]),
-               multi([%{"attr" => "l", "length" => 1}])
+               multi([%{"attr" => "l", "length" => 1}]),
+               multi([%{"attr" => "p", "length" => 1, "path" => []}]),
+               multi([%{"length" => 1, "path.utf-8" => ["a"]}]),
+               multi([%{"length" => 1, "path" => ["a"]}, %{"length" => 0}])
              ]}
           ],
           info <- infos do
@@ -223,12 +239,16 @@ defmodule Bento.MetainfoTest do
       end
     end
 
-    test "but accepts names in any encoding, and what BEP-47 allows" do
+    test "but accepts what BEP-3 does not forbid, and what BEP-47 allows" do
       for info <- [
             %{@single | "length" => 0, "pieces" => ""},
             %{@single | "length" => 16_384},
             %{@single | "length" => 16_385, "pieces" => <<0::320>>},
             %{@single | "name" => <<"caf", 0xE9>>},
+            %{@single | "name" => ""},
+            %{@single | "piece length" => 3},
+            %{multi([]) | "pieces" => ""},
+            multi([%{"length" => 1, "path" => ["", "a"]}, %{"attr" => "l", "path" => ["b"]}]),
             multi([
               %{"length" => 1, "path" => [<<"caf", 0xE9>>]},
               %{"attr" => "p", "length" => 16_383},
@@ -236,6 +256,23 @@ defmodule Bento.MetainfoTest do
             ])
           ] do
         assert {:ok, %Torrent{}} = Bento.torrent(Bento.encode!(%{"info" => info}))
+      end
+    end
+
+    test "and counts padding files towards the pieces, but not symlinks" do
+      info =
+        multi([
+          %{"length" => 1, "path" => ["a"]},
+          %{"attr" => "hp", "length" => 16_383},
+          %{"attr" => "lx", "length" => 99_999, "path" => ["b"], "symlink path" => ["a"]},
+          # Neither has a valid attr, so these are files like any other.
+          %{"attr" => 5, "length" => 1, "path" => ["c"]},
+          %{"attr" => "LP", "length" => 16_384, "path" => ["d"]}
+        ])
+
+      for {pieces, valid?} <- [{1, false}, {2, false}, {3, true}, {4, false}, {9, false}] do
+        info = %{info | "pieces" => :binary.copy(<<0::160>>, pieces)}
+        assert match?({:ok, _}, Bento.torrent(Bento.encode!(%{"info" => info}))) == valid?
       end
     end
   end
