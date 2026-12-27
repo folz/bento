@@ -9,6 +9,11 @@ defmodule Bento.Metainfo do
   You probably want to use `Bento.torrent/1` instead of this module directly.
 
   Unknown keys are ignored, except nonstandard "name.utf-8" and "path.utf-8", which are decoded.
+
+  `Bento.torrent/1` and `info/1` check that the info dictionary follows
+  BEP-3, except that names can have any encoding, and that symlinks need no
+  `length` and padding files no `path` (BEP-47). The `announce` key can be
+  missing, as in trackerless torrents (BEP-5).
   """
 
   defmodule SingleFile do
@@ -38,6 +43,10 @@ defmodule Bento.Metainfo do
   defmodule MultiFile do
     @moduledoc """
     A struct representing a multi-file torrent metainfo file.
+
+    The `files` include symlinks and padding files (BEP-47), but not the
+    `attr` that marks them. A symlink has no content, whatever its `length`,
+    which can be `nil`. The `path` of a padding file can be `[]`.
     """
 
     defstruct files: [%{path: [], length: nil, "path.utf-8": nil}],
@@ -49,7 +58,11 @@ defmodule Bento.Metainfo do
 
     @type t :: %__MODULE__{
             files: [
-              %{path: [String.t()], length: integer(), "path.utf-8": [String.t()]}
+              %{
+                path: [String.t()],
+                length: integer() | nil,
+                "path.utf-8": [String.t()] | nil
+              }
             ],
             "piece length": integer(),
             pieces: String.t(),
@@ -89,18 +102,14 @@ defmodule Bento.Metainfo do
   alias Bento.OrderedDict
 
   def info(torrent = %{info: %{"files" => _}}) do
-    with {:module, _} <- Code.ensure_loaded(MultiFile) do
+    with :ok <- validate(torrent.info) do
       {:ok, Decoder.transform(torrent.info, as: %MultiFile{})}
-    else
-      {:error, _} -> {:error, "Multi-file torrents are not supported"}
     end
   end
 
   def info(torrent = %{info: %{"length" => _}}) do
-    with {:module, _} <- Code.ensure_loaded(SingleFile) do
+    with :ok <- validate(torrent.info) do
       {:ok, Decoder.transform(torrent.info, as: %SingleFile{})}
-    else
-      {:error, _} -> {:error, "Single-file torrents are not supported"}
     end
   end
 
@@ -114,6 +123,77 @@ defmodule Bento.Metainfo do
       {:error, msg} -> raise Bento.MetainfoError, message: msg
     end
   end
+
+  # The rules of BEP-3, except the one that names are valid UTF-8: enough
+  # torrents break it for "name.utf-8" to exist.
+  defp validate(info) do
+    with :ok <- validate_keys(info), {:ok, length} <- total_length(info) do
+      # The last piece can be shorter than the others.
+      piece_count = div(length + info["piece length"] - 1, info["piece length"])
+
+      if byte_size(info["pieces"]) == 20 * piece_count,
+        do: :ok,
+        else: invalid("info.pieces must have a 20-byte hash for each piece")
+    end
+  end
+
+  defp validate_keys(info) do
+    piece_length = info["piece length"]
+
+    cond do
+      not is_binary(info["name"]) ->
+        invalid("info.name must be a string")
+
+      not (is_integer(piece_length) and piece_length > 0) ->
+        invalid("info.\"piece length\" must be a positive integer")
+
+      not is_binary(info["pieces"]) ->
+        invalid("info.pieces must be a string")
+
+      true ->
+        :ok
+    end
+  end
+
+  defp total_length(%{"files" => _, "length" => _}) do
+    invalid("info must not have both files and length")
+  end
+
+  defp total_length(%{"files" => files}) do
+    cond do
+      not (is_list(files) and Enum.all?(files, &is_map/1)) ->
+        invalid("info.files must be a list of dictionaries")
+
+      not Enum.all?(files, &valid_length?/1) ->
+        invalid("the length of a file must be a non-negative integer")
+
+      not Enum.all?(files, &valid_path?/1) ->
+        invalid("the path of a file must be a non-empty list of strings")
+
+      true ->
+        {:ok, Enum.sum(for file <- files, not attribute?(file, "l"), do: file["length"])}
+    end
+  end
+
+  defp total_length(info) do
+    if valid_length?(info),
+      do: {:ok, info["length"]},
+      else: invalid("info.length must be a non-negative integer")
+  end
+
+  # BEP-47: a symlink ("l") has no content and needs no length, and a
+  # padding file ("p") needs no path.
+  defp valid_length?(%{"length" => length}), do: is_integer(length) and length >= 0
+  defp valid_length?(file), do: attribute?(file, "l")
+
+  defp valid_path?(%{"path" => [_ | _] = path}), do: Enum.all?(path, &is_binary/1)
+  defp valid_path?(%{"path" => _}), do: false
+  defp valid_path?(file), do: attribute?(file, "p")
+
+  defp attribute?(%{"attr" => attr}, flag) when is_binary(attr), do: String.contains?(attr, flag)
+  defp attribute?(_file, _flag), do: false
+
+  defp invalid(reason), do: {:error, "Invalid metainfo file: #{reason}"}
 
   @doc """
   Compute the v1 (SHA-1) info-hash of a torrent metainfo file.
