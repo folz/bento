@@ -109,6 +109,8 @@ edge-case behaviors changed, so this is a major release.
 * Parse errors no longer embed the entire remaining input in the
   error/exception message (previously a truncated multi-megabyte file
   produced a multi-megabyte message).
+* `Bento.encode/2` returns `{:error, %Bento.EncodeError{}}` for improper
+  lists instead of raising a `FunctionClauseError`.
 
 ## 1.0.0 and earlier
 

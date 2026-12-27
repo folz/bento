@@ -74,6 +74,7 @@ defmodule Bento.Magnet do
   their base parameter, in document order.
   """
 
+  alias Bento.Encode
   alias Bento.MagnetError
   alias Bento.Metainfo
   alias Bento.OrderedDict
@@ -437,7 +438,7 @@ defmodule Bento.Magnet do
     end
   end
 
-  defp bound(value), do: inspect(value, printable_limit: 32, limit: 8)
+  defp bound(value), do: Encode.describe(value, printable_limit: 32, limit: 8)
 
   @doc """
   Render a magnet URI, raising `Bento.MagnetError` if the struct holds
@@ -520,8 +521,20 @@ defmodule Bento.Magnet do
           "#{@max_integer_digits} digits, got: #{bound(length)}"
   end
 
+  # Returns the list if it is a proper one. For others, `Enum` would raise a
+  # `FunctionClauseError`.
+  defp proper!(list, field), do: proper!(list, field, list)
+
+  defp proper!([_ | tail], field, list), do: proper!(tail, field, list)
+  defp proper!([], _field, list), do: list
+
+  defp proper!(tail, field, _list) do
+    raise MagnetError,
+      message: "#{field} must be a proper list, got the tail: #{bound(tail)}"
+  end
+
   defp list_params(key, values, field) when is_list(values) do
-    Enum.flat_map(values, fn
+    Enum.flat_map(proper!(values, field), fn
       "" -> []
       value when is_binary(value) -> [key <> "=" <> URI.encode_www_form(value)]
       value -> raise MagnetError, message: "#{field} must be strings, got: #{bound(value)}"
@@ -535,7 +548,7 @@ defmodule Bento.Magnet do
 
   defp keywords_param(keywords) when is_list(keywords) do
     words =
-      Enum.map(keywords, fn
+      Enum.map(proper!(keywords, "keywords"), fn
         word when is_binary(word) and word != "" ->
           # Split like parse/1 does, which also splits at Unicode whitespace.
           if String.split(word) != [word] do
@@ -557,6 +570,7 @@ defmodule Bento.Magnet do
   defp select_only_param([]), do: []
 
   defp select_only_param(items) when is_list(items) do
+    items = proper!(items, "select_only")
     # Digits, commas and dashes are query-safe; emitted raw, as BEP-53 shows.
     ["so=" <> Enum.map_join(items, ",", &select_item_string/1)]
   end
@@ -583,7 +597,7 @@ defmodule Bento.Magnet do
     # Colons and brackets are conventionally left raw in x.pe values.
     # peer!/1 enforces the BEP-9 host:port form, so rendered URIs always
     # parse back.
-    Enum.flat_map(peers, fn
+    Enum.flat_map(proper!(peers, "peers"), fn
       "" -> []
       peer when is_binary(peer) -> ["x.pe=" <> URI.encode(peer!(peer), &peer_char?/1)]
       peer -> raise MagnetError, message: "peers must be strings, got: #{bound(peer)}"

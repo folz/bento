@@ -68,6 +68,13 @@ defmodule Bento.EncoderTest do
     assert to_benc([0, 1, "a", "ł", "𝄞"]) == "li0ei1e1:a2:ł4:𝄞e"
   end
 
+  test "Improper lists raise" do
+    message = "Expected a proper list, got the tail: 2"
+
+    assert_raise EncodeError, message, fn -> to_benc([1 | 2]) end
+    assert Bento.encode(%{"a" => [1 | 2]}) == {:error, %EncodeError{value: 2, message: message}}
+  end
+
   test "Range" do
     assert to_benc(1..3) == "li1ei2ei3ee"
     assert to_benc(-1..1) == "li-1ei0ei1ee"
@@ -211,6 +218,28 @@ defmodule Bento.EncoderTest do
     assert Exception.message(%EncodeError{message: "custom"}) == "custom"
   end
 
+  @tag timeout: 10_000
+  test "errors describe lists that only start like a charlist" do
+    # `inspect/1` never returns for this one.
+    list = List.duplicate(?a, 100_000) ++ [0.5]
+
+    for value <- [
+          %{list => 1},
+          [1 | {list}],
+          Bento.OrderedDict.new([list]),
+          Bento.OrderedDict.new([{list, 1}]),
+          Bento.OrderedDict.new([{"a", 1} | {list}])
+        ] do
+      assert {:error, %EncodeError{} = error} = Bento.encode(value)
+      assert Exception.message(error) =~ "[97, 97, 97, "
+    end
+
+    assert Exception.message(%EncodeError{value: list}) =~ "[97, 97, 97, "
+
+    assert {:error, error} = Bento.encode(%{~c"key" => 1})
+    assert Exception.message(error) == ~S(Expected string or atom key, got: ~c"key")
+  end
+
   describe "Fragment" do
     test "is emitted verbatim" do
       fragment = Bento.Fragment.new("d1:ai1ee")
@@ -248,6 +277,21 @@ defmodule Bento.EncoderTest do
 
     test "empty dict" do
       assert to_benc(Bento.OrderedDict.new()) == "de"
+    end
+
+    test "entries that are not pairs raise" do
+      for {values, message} <- [
+            {[:b], "Expected a key-value pair, got: :b"},
+            {[{"a", 1}, :b, {"c", 3}], "Expected a key-value pair, got: :b"},
+            {[{"a", 1} | :b], "Expected a list of key-value pairs, got: :b"},
+            {:b, "Expected a list of key-value pairs, got: :b"}
+          ] do
+        assert Bento.encode(%Bento.OrderedDict{values: values}) ==
+                 {:error, %EncodeError{value: :b, message: message}}
+      end
+
+      assert {:error, %EncodeError{value: {"a", 1, 2}}} =
+               Bento.encode(Bento.OrderedDict.new([{"a", 1, 2}]))
     end
 
     test "non-canonical input round-trips byte-for-byte through dicts: :ordered" do
