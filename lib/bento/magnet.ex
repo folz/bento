@@ -609,8 +609,8 @@ defmodule Bento.Magnet do
   `info_hash_v2`, and hybrid torrents both. The display name, length,
   trackers (`announce-list` falling back to `announce`), and web seeds
   (`url-list`) are carried over when present, as copies - keeping the
-  returned struct does not retain the input binary. BEP-47 padding
-  files do not count toward the length.
+  returned struct does not retain the input binary. In a list or tree of
+  files, BEP-47 padding files and symlinks do not count toward the length.
 
       iex> data = Bento.encode!(%{
       ...>   "announce" => "http://tracker.example.com/announce",
@@ -750,7 +750,7 @@ defmodule Bento.Magnet do
   end
 
   defp add_file_length(file, total) do
-    if padding_file?(file) do
+    if no_content?(file) do
       {:cont, {:ok, total}}
     else
       case single_file_length(file) do
@@ -761,16 +761,19 @@ defmodule Bento.Magnet do
   end
 
   # BEP-47: an "attr" containing "p" marks a padding file - alignment
-  # filler, not content - so it does not count toward the exact length.
-  defp padding_file?(file) do
+  # filler, not content - and "l" a symlink, whose length is always zero
+  # and may be missing. Neither counts toward the exact length.
+  defp no_content?(file) do
     case OrderedDict.fetch(file, "attr") do
-      {:ok, attr} when is_binary(attr) -> String.contains?(attr, "p")
+      {:ok, attr} when is_binary(attr) -> String.contains?(attr, ["p", "l"])
       _ -> false
     end
   end
 
-  # BEP-52 file tree: a file is a `""` key holding its attributes, any
-  # other key is a directory holding a subtree.
+  # BEP-52 file tree: every key is the name of a file or a directory. A
+  # file is a dictionary holding its attributes under a `""` key and
+  # nothing else: it "must not have any sibling entries", and the root
+  # must not be a file.
   defp file_tree_length(info) do
     case OrderedDict.fetch(info, "file tree") do
       {:ok, %OrderedDict{} = tree} -> tree_length(tree)
@@ -778,12 +781,9 @@ defmodule Bento.Magnet do
     end
   end
 
-  defp tree_length(%OrderedDict{} = node) do
-    Enum.reduce_while(node, {:ok, 0}, fn
-      {"", %OrderedDict{} = file}, {:ok, total} ->
-        add_file_length(file, total)
-
-      {_name, %OrderedDict{} = child}, {:ok, total} ->
+  defp tree_length(%OrderedDict{} = directory) do
+    Enum.reduce_while(directory, {:ok, 0}, fn
+      {name, %OrderedDict{} = child}, {:ok, total} when name != "" ->
         add_tree_length(child, total)
 
       _other, _acc ->
@@ -791,8 +791,12 @@ defmodule Bento.Magnet do
     end)
   end
 
-  defp add_tree_length(child, total) do
-    case tree_length(child) do
+  defp add_tree_length(%OrderedDict{values: [{"", %OrderedDict{} = file}]}, total) do
+    add_file_length(file, total)
+  end
+
+  defp add_tree_length(directory, total) do
+    case tree_length(directory) do
       {:ok, length} -> {:cont, {:ok, total + length}}
       :error -> {:halt, :error}
     end
