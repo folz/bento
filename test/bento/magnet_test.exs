@@ -139,6 +139,20 @@ defmodule Bento.MagnetTest do
       end
     end
 
+    # 32 characters of padded base32 are only 19, 18, 17 or 16 bytes, and "1"
+    # is not in the alphabet.
+    test "rejects base32 info-hashes with padding or other characters" do
+      for ending <- ["=", "===", "====", "======", "1"],
+          base32 <- [@base32, String.downcase(@base32)],
+          v2 <- ["", "&xt=urn:btmh:1220" <> @v2_hex] do
+        hash = binary_part(base32, 0, 32 - byte_size(ending)) <> ending
+        message = "Invalid v1 info-hash, bad base32: #{inspect(hash)}"
+
+        assert Magnet.parse("magnet:?xt=urn:btih:" <> hash <> v2) ==
+                 {:error, %MagnetError{message: message}}
+      end
+    end
+
     test "rejects repeated single-valued parameters" do
       base = "magnet:?xt=urn:btih:#{@hex}"
 
