@@ -606,8 +606,8 @@ defmodule Bento.Magnet do
   `info_hash_v2`, and hybrid torrents both. The display name, length,
   trackers (`announce-list` falling back to `announce`), and web seeds
   (`url-list`) are carried over when present, as copies - keeping the
-  returned struct does not retain the input binary. BEP-47 padding
-  files and symlinks do not count toward the length.
+  returned struct does not retain the input binary. In a list or tree of
+  files, BEP-47 padding files and symlinks do not count toward the length.
 
       iex> data = Bento.encode!(%{
       ...>   "announce" => "http://tracker.example.com/announce",

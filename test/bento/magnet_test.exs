@@ -435,20 +435,28 @@ defmodule Bento.MagnetTest do
       assert Magnet.from_torrent!(data).length == 150
     end
 
-    test "does not require BEP-47 symlinks to have a length" do
-      symlink = %{"attr" => "l", "symlink path" => ["a"]}
-      files = [%{"length" => 100, "path" => ["a"]}, Map.put(symlink, "path", ["b"])]
-
-      tree = %{
-        "a" => %{"" => %{"length" => 100, "pieces root" => <<0::256>>}},
-        "b" => %{"" => symlink}
-      }
-
-      for info <- [
-            %{"files" => files, "pieces" => <<0::160>>},
-            %{"file tree" => tree, "meta version" => 2}
+    test "excludes BEP-47 symlinks from the length, whether they have one or not" do
+      for attributes <- [
+            %{"attr" => "l"},
+            # The flags come in any order.
+            %{"attr" => "xl"},
+            %{"attr" => "lx"},
+            %{"attr" => "l", "length" => 100}
           ] do
-        assert Magnet.from_torrent!(Bento.encode!(%{"info" => info})).length == 100
+        symlink = Map.put(attributes, "symlink path", ["a"])
+        files = [%{"length" => 100, "path" => ["a"]}, Map.put(symlink, "path", ["b"])]
+
+        tree = %{
+          "a" => %{"" => %{"length" => 100, "pieces root" => <<0::256>>}},
+          "b" => %{"" => symlink}
+        }
+
+        for info <- [
+              %{"files" => files, "pieces" => <<0::160>>},
+              %{"file tree" => tree, "meta version" => 2}
+            ] do
+          assert Magnet.from_torrent!(Bento.encode!(%{"info" => info})).length == 100
+        end
       end
     end
 
@@ -478,7 +486,12 @@ defmodule Bento.MagnetTest do
             "a.txt" => %{"" => %{"length" => 10, "pieces root" => <<0::256>>}},
             "b.txt" => %{"" => %{"length" => 20, "pieces root" => <<1::256>>}}
           },
-          "c.txt" => %{"" => %{"length" => 30, "pieces root" => <<2::256>>}}
+          "c.txt" => %{"" => %{"length" => 30, "pieces root" => <<2::256>>}},
+          "empty" => %{},
+          # A directory with a single entry is not a file.
+          "one" => %{
+            "sub" => %{"d.txt" => %{"" => %{"length" => 40, "pieces root" => <<3::256>>}}}
+          }
         },
         "meta version" => 2,
         "name" => "x",
@@ -490,14 +503,24 @@ defmodule Bento.MagnetTest do
 
       assert magnet.info_hash == nil
       assert magnet.info_hash_v2 == :crypto.hash(:sha256, Bento.encode!(info))
-      assert magnet.length == 60
+      assert magnet.length == 100
     end
 
     test "gives no length for file trees that BEP-52 forbids" do
       file = %{"" => %{"length" => 42, "pieces root" => <<0::256>>}}
 
-      # The root is a file, or a file has siblings.
-      for tree <- [file, %{"x" => Map.put(file, "y", file)}] do
+      for tree <- [
+            # The root is a file.
+            file,
+            # A file has siblings.
+            %{"x" => Map.put(file, "y", file)},
+            # A file or a directory has an empty name.
+            %{"" => file},
+            %{"" => %{"y" => file}},
+            %{"x" => %{"" => file, "y" => file}},
+            # The attributes of a file are not a dictionary.
+            %{"x" => %{"" => 42}}
+          ] do
         info = %{"file tree" => tree, "meta version" => 2}
         assert Magnet.from_torrent!(Bento.encode!(%{"info" => info})).length == nil
       end
