@@ -27,6 +27,9 @@ edge-case behaviors changed, so this is a major release.
   requirements by default (continuing the behavior introduced on the
   1.x line after the 1.0 release); the new `dicts: :lenient` option
   restores the old lenient behavior for non-conforming files.
+* `Bento.torrent/1` checks that the info dictionary follows BEP-3.
+  Previously it accepted any with a `length` or `files` key, even if
+  the length was negative or `pieces` was missing.
 * Decoded integers are limited to 1024 digits by default to avoid
   excessive big-integer conversion cost on adversarial input.
   Configurable via the `:decoding_integer_digit_limit` application
