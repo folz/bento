@@ -295,12 +295,7 @@ defmodule Bento.MagnetTest do
             %Magnet{info_hash: @raw, length: Integer.pow(10, 20)},
             %Magnet{info_hash: @raw, peers: ["nohost"]},
             %Magnet{info_hash: @raw, peers: ["host:99999"]},
-            %Magnet{info_hash: @raw, peers: ["2001:db8::1:6881"]},
-            # Improper lists
-            %Magnet{info_hash: @raw, trackers: ["a" | "b"]},
-            %Magnet{info_hash: @raw, keywords: ["a" | "b"]},
-            %Magnet{info_hash: @raw, select_only: [1 | 2]},
-            %Magnet{info_hash: @raw, peers: ["a:1" | "b:2"]}
+            %Magnet{info_hash: @raw, peers: ["2001:db8::1:6881"]}
           ] do
         assert_raise MagnetError, fn -> Magnet.to_string(magnet) end
       end
@@ -314,6 +309,39 @@ defmodule Bento.MagnetTest do
       }
 
       assert magnet |> Magnet.to_string() |> Magnet.parse!() == magnet
+    end
+
+    test "raises on improper lists" do
+      for field <- [
+            :trackers,
+            :web_seeds,
+            :acceptable_sources,
+            :exact_sources,
+            :keywords,
+            :select_only,
+            :peers
+          ] do
+        magnet = struct(%Magnet{info_hash: @raw}, [{field, Enum.to_list(0..99) ++ 100}])
+        message = "#{field} must be a proper list, got the tail: 100"
+
+        assert_raise MagnetError, message, fn -> Magnet.to_string(magnet) end
+      end
+    end
+
+    @tag timeout: 10_000
+    test "errors describe lists that only start like a charlist" do
+      # `inspect/2` raises for the first one, and never returns for the second.
+      for length <- [32, 4096], list = List.duplicate(?a, length) ++ [0.5] do
+        for fields <- [[display_name: list], [trackers: [list]], [peers: ["a:1" | {list}]]] do
+          assert_raise MagnetError, ~r/got.*\[97, 97, 97, /, fn ->
+            Magnet.to_string(struct(%Magnet{info_hash: @raw}, fields))
+          end
+        end
+      end
+
+      assert_raise MagnetError, ~S(dn must be a string, got: ~c"name"), fn ->
+        Magnet.to_string(%Magnet{info_hash: @raw, display_name: ~c"name"})
+      end
     end
 
     test "keeps error messages bounded for huge integers" do

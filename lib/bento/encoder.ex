@@ -5,12 +5,14 @@ defmodule Bento.EncodeError do
   that collide once normalized to strings (such as `%{:a => 1, "a" => 2}`).
   """
 
+  alias Bento.Encode
+
   @type t :: %__MODULE__{value: term(), message: String.t() | nil}
 
   defexception value: nil, message: nil
 
   def message(%{value: value, message: nil}) do
-    "Unable to encode value: #{inspect(value)}"
+    "Unable to encode value: #{Encode.describe(value)}"
   end
 
   def message(%{message: msg}), do: msg
@@ -60,7 +62,7 @@ defmodule Bento.Encode do
   defp list_loop(tail) do
     raise Bento.EncodeError,
       value: tail,
-      message: "Expected a proper list, got the tail: #{inspect(tail)}"
+      message: "Expected a proper list, got the tail: #{describe(tail)}"
   end
 
   # Dictionary keys must be encoded as strings and emitted in byte-wise
@@ -112,7 +114,7 @@ defmodule Bento.Encode do
   defp normalize_keys([{key, _value} | _tail], _acc) do
     raise Bento.EncodeError,
       value: key,
-      message: "Expected string or atom key, got: #{inspect(key)}"
+      message: "Expected string or atom key, got: #{describe(key)}"
   end
 
   defp normalize_keys([], acc), do: acc
@@ -130,10 +132,16 @@ defmodule Bento.Encode do
     [string(normalize_key(key)), value(value) | ordered_loop(tail)]
   end
 
+  defp ordered_loop([other | _tail]) do
+    raise Bento.EncodeError,
+      value: other,
+      message: "Expected a key-value pair, got: #{describe(other)}"
+  end
+
   defp ordered_loop(other) do
     raise Bento.EncodeError,
       value: other,
-      message: "Expected a list of key-value pairs, got: #{inspect(other)}"
+      message: "Expected a list of key-value pairs, got: #{describe(other)}"
   end
 
   defp normalize_key(key) when is_binary(key), do: key
@@ -142,7 +150,17 @@ defmodule Bento.Encode do
   defp normalize_key(key) do
     raise Bento.EncodeError,
       value: key,
-      message: "Expected string or atom key, got: #{inspect(key)}"
+      message: "Expected string or atom key, got: #{describe(key)}"
+  end
+
+  # Describes a value for an error message. On its own, `inspect/2` takes a
+  # list for a charlist if the first `:printable_limit` elements are
+  # printable, and raises or never returns if the others are no characters.
+  @spec describe(term(), keyword()) :: String.t()
+  def describe(value, opts \\ []) do
+    charlist? = is_list(value) and List.ascii_printable?(value)
+    charlists = if charlist?, do: :infer, else: :as_lists
+    inspect(value, [charlists: charlists] ++ opts)
   end
 end
 
