@@ -113,6 +113,12 @@ defmodule Bento.Metainfo do
     end
   end
 
+  # BEP-52: v2 torrents have a file tree, and hybrids the v1 keys as well.
+  def info(%{info: %{"meta version" => 2, "file tree" => %{}} = info})
+      when not is_map_key(info, "pieces") do
+    {:error, "v2-only torrents are not supported"}
+  end
+
   def info(_) do
     {:error, "Invalid metainfo file: missing info.files or info.length"}
   end
