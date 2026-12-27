@@ -149,6 +149,20 @@ defmodule Bento.MetainfoTest do
     end
   end
 
+  # BEP-52 wants this reported before anything else that may be wrong.
+  test "torrents of a newer meta version are refused as such" do
+    v1 = %{"length" => 1, "name" => "x", "piece length" => 16_384, "pieces" => <<0::160>>}
+
+    for info <- [%{"meta version" => 3}, Map.put(v1, "meta version", 3)] do
+      data = Bento.encode!(%{"info" => info})
+      error = {:error, "Unsupported metainfo file: meta version 3"}
+
+      assert Bento.torrent(data) == error
+      assert Metainfo.info_hash(data) == error
+      assert Metainfo.info_hash_v2(data) == error
+    end
+  end
+
   test "unknown metainfo keys are allowed and ignored" do
     data =
       Bento.encode!(%{
