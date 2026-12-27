@@ -204,7 +204,11 @@ defmodule Bento.MagnetTest do
             "192.0.2:6881",
             "192.0.2.7.1:6881",
             "192.0.2.07:6881",
-            "3221225991:6881"
+            "3221225991:6881",
+            "0x7f.0.0.1:6881",
+            "127.0x.1:6881",
+            "192.0.2.0X7:6881",
+            "0xC0000207:6881"
           ] do
         assert {:error, %MagnetError{message: "Invalid peer address" <> _}} =
                  Magnet.parse("magnet:?xt=urn:btih:#{@hex}&x.pe=#{peer}")
@@ -215,6 +219,8 @@ defmodule Bento.MagnetTest do
       peers = [
         "tracker-1.example.com:6881",
         "192.0.2.7.example.com:6881",
+        "0x7f.0x.example.com:6881",
+        "0x7g:6881",
         "192.0.2.7:6881",
         "255.255.255.255:6881",
         "[2001:db8::1]:6881",
@@ -223,6 +229,20 @@ defmodule Bento.MagnetTest do
 
       query = Enum.map_join(peers, &("&x.pe=" <> URI.encode_www_form(&1)))
       assert Magnet.parse!("magnet:?xt=urn:btih:#{@hex}" <> query).peers == peers
+    end
+
+    test "limits peer hostnames to 253 bytes" do
+      # The last label is within its own limit of 63 either way.
+      [longest, too_long] =
+        for last <- [61, 62] do
+          Enum.map_join([63, 63, 63, last], ".", &String.duplicate("a", &1)) <> ":6881"
+        end
+
+      uri = "magnet:?xt=urn:btih:#{@hex}&x.pe="
+      assert Magnet.parse!(uri <> longest).peers == [longest]
+
+      assert {:error, %MagnetError{message: "Invalid peer address" <> _}} =
+               Magnet.parse(uri <> too_long)
     end
 
     test "error messages stay bounded on oversized values" do
@@ -301,6 +321,7 @@ defmodule Bento.MagnetTest do
             %Magnet{info_hash: @raw, select_only: [Integer.pow(10, 20)]},
             %Magnet{info_hash: @raw, select_only: [1..Integer.pow(10, 20)]},
             %Magnet{info_hash: @raw, length: Integer.pow(10, 20)},
+            %Magnet{info_hash: @raw, peers: ["256.0.0.1:6881"]},
             %Magnet{info_hash: @raw, peers: ["nohost"]},
             %Magnet{info_hash: @raw, peers: ["host:99999"]},
             %Magnet{info_hash: @raw, peers: ["2001:db8::1:6881"]}

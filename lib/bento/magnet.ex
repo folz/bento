@@ -364,6 +364,13 @@ defmodule Bento.Magnet do
   @peer_label ~S"[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
   @peer_host_regex Regex.compile!("^#{@peer_label}(\\.#{@peer_label})*\\z")
 
+  # Only numbers, decimal or hexadecimal: no hostname, because no top-level
+  # domain is a number (RFC 1123, 2.1), and many programs read these as an
+  # address. For example, "0x7f.1" is 127.0.0.1 to `getaddrinfo`, and so is
+  # "127.0x.1" to URL parsers.
+  @peer_number ~S"(0[xX][0-9a-fA-F]*|[0-9]+)"
+  @peer_numbers_regex Regex.compile!("^#{@peer_number}(\\.#{@peer_number})*\\z")
+
   # BEP-9 hosts: a hostname or IPv4 literal, or a bracketed IPv6
   # literal - unbracketed IPv6 would be ambiguous with the port.
   defp valid_peer_host?(<<"[", rest::binary>>) do
@@ -376,14 +383,13 @@ defmodule Bento.Magnet do
   defp valid_peer_host?(host) do
     cond do
       byte_size(host) > 253 -> false
-      # The last label of a hostname is alphabetic (RFC 1123, 2.1), so
-      # digits and dots alone can only be an IPv4 literal.
-      host =~ ~r/^[0-9.]+\z/ -> ipv4_literal?(host)
+      Regex.match?(@peer_numbers_regex, host) -> ipv4_literal?(host)
       true -> Regex.match?(@peer_host_regex, host)
     end
   end
 
-  # Strict: four numbers without leading zeros, which some read as octal.
+  # Strict: four decimal numbers without leading zeros, which many programs
+  # read as octal.
   defp ipv4_literal?(host) do
     match?({:ok, _}, :inet.parse_ipv4strict_address(String.to_charlist(host)))
   end
