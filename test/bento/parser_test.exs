@@ -179,8 +179,28 @@ defmodule Bento.ParserTest do
       end
     end
 
+    test ":atoms and :atoms! reject keys that cannot be atoms" do
+      invalid = <<0xFF>>
+      too_long = String.duplicate("é", 256)
+
+      for keys <- [:atoms, :atoms!] do
+        assert {:error, %SyntaxError{position: 3, token: ^invalid}} =
+                 parse("d1:#{invalid}i1ee", keys: keys)
+
+        assert {:error, %SyntaxError{position: 5}} = parse("d512:#{too_long}i1ee", keys: keys)
+      end
+
+      # The limit is in characters, not in bytes.
+      longest = String.duplicate("é", 255)
+      assert parse!("d510:#{longest}i1ee", keys: :atoms) == %{String.to_atom(longest) => 1}
+    end
+
     test "a custom function transforms keys" do
       assert parse!("d3:fooi1ee", keys: &String.upcase/1) == %{"FOO" => 1}
+    end
+
+    test "exceptions of a custom function are not caught" do
+      assert_raise ArgumentError, fn -> parse("d1:#{<<0xFF>>}i1ee", keys: &String.to_atom/1) end
     end
 
     test "invalid option values raise ArgumentError" do

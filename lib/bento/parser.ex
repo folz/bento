@@ -70,6 +70,10 @@ defmodule Bento.Parser do
       garbage-collected, this can be a denial-of-service vector when
       decoding untrusted data.
 
+      Atoms are limited to valid UTF-8 of up to 255 characters. With
+      `:atoms` and `:atoms!`, any other key is a syntax error. `:atoms!`
+      raises an `ArgumentError` for unknown atoms.
+
     * `:strings` - controls how strings (including keys) are decoded:
 
       * `:reference` (default) - returns sub-binaries into the input
@@ -208,13 +212,37 @@ defmodule Bento.Parser do
     decode(keys: key_fun(keys), strings: string_fun(strings), dicts: dict_mode(dicts))
   end
 
-  defp key_fun(:strings), do: & &1
-  defp key_fun(:atoms), do: &String.to_atom/1
-  defp key_fun(:atoms!), do: &String.to_existing_atom/1
-  defp key_fun(fun) when is_function(fun, 1), do: fun
+  # Key functions also get the position after the key, to report it.
+  defp key_fun(:strings), do: fn key, _skip -> key end
+  defp key_fun(:atoms), do: atom_fun(&String.to_atom/1)
+  defp key_fun(:atoms!), do: atom_fun(&String.to_existing_atom/1)
+  defp key_fun(fun) when is_function(fun, 1), do: fn key, _skip -> fun.(key) end
 
   defp key_fun(other) do
     raise ArgumentError, "invalid value for the `:keys` option: #{inspect(other)}"
+  end
+
+  # Keys are only checked once their conversion has failed, so that valid
+  # input does not pay for it.
+  defp atom_fun(to_atom) do
+    fn key, skip ->
+      try do
+        to_atom.(key)
+      rescue
+        error in [ArgumentError, SystemLimitError] ->
+          if atom_name?(key) do
+            reraise(error, __STACKTRACE__)
+          else
+            key_error(key, skip)
+          end
+      end
+    end
+  end
+
+  # A character takes up to 4 bytes.
+  defp atom_name?(key) do
+    byte_size(key) <= 4 * 255 and String.valid?(key) and
+      length(String.to_charlist(key)) <= 255
   end
 
   defp string_fun(:reference), do: & &1
@@ -433,16 +461,14 @@ defmodule Bento.Parser do
   defp dict_pair(<<data::bits>>, original, skip, [prev, acc | stack], decode, key) do
     decode(dicts: dicts, keys: key_fun) = decode
     verify_key(dicts, prev, key, skip)
-    value(data, original, skip, [@dict_value, key_fun.(key), key, acc | stack], decode)
+    value(data, original, skip, [@dict_value, key_fun.(key, skip), key, acc | stack], decode)
   end
 
   # BEP-3 requires keys to be unique and in byte-wise ascending order,
   # comparing raw strings. Entries arrive in wire order, so comparing
   # against the previous raw key suffices.
   defp verify_key(:strict, prev, key, skip) when is_binary(prev) and prev >= key do
-    size = byte_size(key)
-    token = if size > 32, do: binary_part(key, 0, 32), else: key
-    throw({:token, token, skip - size})
+    key_error(key, skip)
   end
 
   defp verify_key(_dicts, _prev, _key, _skip), do: :ok
@@ -488,6 +514,12 @@ defmodule Bento.Parser do
   defp error(_original, skip), do: throw({:position, skip})
 
   defp empty_error(_original, skip), do: throw({:position, skip})
+
+  # Unlike in the other errors, `skip` is the position after the key.
+  defp key_error(key, skip) do
+    size = byte_size(key)
+    throw({:token, binary_part(key, 0, min(size, 32)), skip - size})
+  end
 
   defp token_error(original, skip, len) do
     throw({:token, binary_part(original, skip, min(len, 32)), skip})
