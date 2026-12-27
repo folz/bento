@@ -11,20 +11,47 @@ defmodule Bento.MetainfoTest do
     assert_raise MetainfoError, fn -> Bento.torrent!("d3:foo3:bare") end
   end
 
-  test "v2-only torrent file is reported as unsupported" do
-    data =
-      Bento.encode!(%{
-        "info" => %{
-          "file tree" => %{"x" => %{"" => %{"length" => 1, "pieces root" => <<0::256>>}}},
-          "meta version" => 2,
-          "name" => "x",
-          "piece length" => 16_384
-        }
-      })
+  @v2_info %{
+    "file tree" => %{"x" => %{"" => %{"length" => 1, "pieces root" => <<0::256>>}}},
+    "meta version" => 2,
+    "name" => "x",
+    "piece length" => 16_384
+  }
 
+  test "v2-only torrent file is reported as unsupported" do
+    data = Bento.encode!(%{"info" => @v2_info})
     message = "v2-only torrents are not supported"
+
     assert Bento.torrent(data) == {:error, message}
     assert_raise MetainfoError, message, fn -> Bento.torrent!(data) end
+  end
+
+  test "v1 part of a hybrid torrent file is decoded" do
+    info = Map.merge(@v2_info, %{"length" => 1, "pieces" => <<0::160>>})
+    torrent = Bento.torrent!(Bento.encode!(%{"info" => info}))
+
+    assert %Metainfo.SingleFile{length: 1, pieces: <<0::160>>} = torrent.info
+  end
+
+  test "torrent file that is not properly v2-only is invalid, not unsupported" do
+    for info <- [
+          Map.delete(@v2_info, "meta version"),
+          Map.put(@v2_info, "meta version", 1),
+          Map.put(@v2_info, "meta version", "2"),
+          Map.delete(@v2_info, "file tree"),
+          Map.put(@v2_info, "file tree", "x"),
+          Map.put(@v2_info, "pieces", <<0::160>>)
+        ] do
+      assert Bento.torrent(Bento.encode!(%{"info" => info})) ==
+               {:error, "Invalid metainfo file: missing info.files or info.length"}
+    end
+  end
+
+  test "hybrid torrent file without pieces is not reported as v2-only" do
+    for v1 <- [%{"length" => 1}, %{"files" => [%{"length" => 1, "path" => ["x"]}]}] do
+      data = Bento.encode!(%{"info" => Map.merge(@v2_info, v1)})
+      refute Bento.torrent(data) == {:error, "v2-only torrents are not supported"}
+    end
   end
 
   @single_file File.read!(Path.expand("./test/_data/ubuntu-14.04.4-desktop-amd64.iso.torrent"))

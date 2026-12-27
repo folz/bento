@@ -64,6 +64,9 @@ edge-case behaviors changed, so this is a major release.
   (plus `!` variants): the v1 (SHA-1) and v2 (SHA-256) info-hashes of
   a metainfo file, computed over the exact bytes of its info
   dictionary - correct even for non-canonical files.
+* `Bento.torrent/1` reports BEP-52 torrents without a v1 part as
+  "v2-only torrents are not supported". Previously they were "missing
+  info.files or info.length".
 * `:keys` decode option: `:strings` (default), `:atoms`, `:atoms!`, or
   a custom function applied to every dictionary key.
 * `:strings` decode option: `:reference` (default) returns
