@@ -179,20 +179,50 @@ defmodule Bento.ParserTest do
       end
     end
 
+    # The limit is 255 code points, however many bytes or graphemes they are.
     test ":atoms and :atoms! reject keys that cannot be atoms" do
-      invalid = <<0xFF>>
-      too_long = String.duplicate("é", 256)
+      too_long = for char <- ["a", "é", "€", "😀"], do: String.duplicate(char, 256)
+
+      for key <- [<<0xFF>>, String.duplicate("e\u0301", 128) | too_long],
+          keys <- [:atoms, :atoms!] do
+        size = byte_size(key)
+        position = byte_size("d#{size}:")
+        token = binary_part(key, 0, min(size, 32))
+
+        assert {:error, %SyntaxError{position: ^position, token: ^token}} =
+                 parse("d#{size}:#{key}i1ee", keys: keys)
+      end
+    end
+
+    test ":atoms accepts every key that can be an atom, and :atoms! those that are one" do
+      for char <- ["a", "é", "€", "😀"] do
+        known = String.duplicate(char, 254) <> "?"
+        input = "d#{byte_size(known)}:#{known}i1ee"
+
+        assert parse!(input, keys: :atoms) == %{String.to_atom(known) => 1}
+        assert parse!(input, keys: :atoms!) == %{String.to_atom(known) => 1}
+
+        # No test makes an atom of this, so that they can be repeated in one VM.
+        unknown = String.duplicate(char, 254) <> "!"
+        input = "d#{byte_size(unknown)}:#{unknown}i1ee"
+
+        assert catch_error(parse(input, keys: :atoms!)) == :badarg
+      end
+    end
+
+    test "rejecting a long key takes no memory" do
+      input = "d2000000:#{String.duplicate("a", 2_000_000)}i1ee"
 
       for keys <- [:atoms, :atoms!] do
-        assert {:error, %SyntaxError{position: 3, token: ^invalid}} =
-                 parse("d1:#{invalid}i1ee", keys: keys)
+        task =
+          Task.async(fn ->
+            # In words, so 8 MB. As a list, the key would take 32 MB.
+            Process.flag(:max_heap_size, %{size: 1_000_000, kill: true, error_logger: false})
+            parse(input, keys: keys)
+          end)
 
-        assert {:error, %SyntaxError{position: 5}} = parse("d512:#{too_long}i1ee", keys: keys)
+        assert {:error, %SyntaxError{position: 9}} = Task.await(task)
       end
-
-      # The limit is in characters, not in bytes.
-      longest = String.duplicate("é", 255)
-      assert parse!("d510:#{longest}i1ee", keys: :atoms) == %{String.to_atom(longest) => 1}
     end
 
     test "a custom function transforms keys" do

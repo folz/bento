@@ -103,7 +103,9 @@ defmodule Bento do
     * `:keys` - controls how dictionary keys are decoded: `:strings`
       (default), `:atoms`, `:atoms!`, or a function taking the key
       string. Note `:atoms` creates atoms at runtime, which is unsafe
-      on untrusted input.
+      on untrusted input. With `:atoms` and `:atoms!`, a key that cannot
+      be an atom is a syntax error. `:atoms!` raises an `ArgumentError`
+      for unknown atoms.
 
     * `:strings` - `:reference` (default) returns sub-binaries into the
       input; `:copy` copies every string, which avoids keeping the whole

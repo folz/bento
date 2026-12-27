@@ -1,6 +1,8 @@
 defmodule Bento.SyntaxError do
   @moduledoc """
-  Raised when parsing input that isn't valid Bencoding according to BEP-3.
+  Raised when parsing input that isn't valid Bencoding according to BEP-3,
+  or that has a key which cannot be an atom when decoding with
+  `keys: :atoms` or `keys: :atoms!`.
 
   The exception carries the byte `position` of the offending input, the
   offending `token` (when one is available), and the original `data`, so
@@ -70,7 +72,7 @@ defmodule Bento.Parser do
       garbage-collected, this can be a denial-of-service vector when
       decoding untrusted data.
 
-      Atoms are limited to valid UTF-8 of up to 255 characters. With
+      Atoms are limited to valid UTF-8 of up to 255 code points. With
       `:atoms` and `:atoms!`, any other key is a syntax error. `:atoms!`
       raises an `ArgumentError` for unknown atoms.
 
@@ -223,15 +225,16 @@ defmodule Bento.Parser do
   end
 
   # Keys are only checked once their conversion has failed, so that valid
-  # input does not pay for it.
+  # input does not pay for it. This cannot use `rescue`: to describe the
+  # error, that expands the key to a list, however long it is.
   defp atom_fun(to_atom) do
     fn key, skip ->
       try do
         to_atom.(key)
-      rescue
-        error in [ArgumentError, SystemLimitError] ->
+      catch
+        :error, reason when reason in [:badarg, :system_limit] ->
           if atom_name?(key) do
-            reraise(error, __STACKTRACE__)
+            :erlang.raise(:error, reason, __STACKTRACE__)
           else
             key_error(key, skip)
           end
