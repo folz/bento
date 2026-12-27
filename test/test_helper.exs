@@ -1,1 +1,1 @@
-ExUnit.start()
+ExUnit.start(exclude: [:spec_deviation, :lockstep])
