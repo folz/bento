@@ -162,6 +162,10 @@ defmodule Bento do
 
   @doc """
   Like `decode`, but ensures the data is a valid torrent metainfo file.
+
+  Only the v1 part of a torrent is decoded. BEP-52 torrents without one
+  (v2-only) return an error; use `magnet/1` or
+  `Bento.Metainfo.info_hash_v2/1` for those.
   """
   @spec torrent(iodata()) :: {:ok, Metainfo.Torrent.t()} | failure
         when failure: {:error, Decoder.decode_err() | String.t()}

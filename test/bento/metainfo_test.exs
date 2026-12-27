@@ -11,6 +11,22 @@ defmodule Bento.MetainfoTest do
     assert_raise MetainfoError, fn -> Bento.torrent!("d3:foo3:bare") end
   end
 
+  test "v2-only torrent file is reported as unsupported" do
+    data =
+      Bento.encode!(%{
+        "info" => %{
+          "file tree" => %{"x" => %{"" => %{"length" => 1, "pieces root" => <<0::256>>}}},
+          "meta version" => 2,
+          "name" => "x",
+          "piece length" => 16_384
+        }
+      })
+
+    message = "v2-only torrents are not supported"
+    assert Bento.torrent(data) == {:error, message}
+    assert_raise MetainfoError, message, fn -> Bento.torrent!(data) end
+  end
+
   @single_file File.read!(Path.expand("./test/_data/ubuntu-14.04.4-desktop-amd64.iso.torrent"))
 
   test "valid torrent file (single) is decoded" do
