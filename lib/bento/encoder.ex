@@ -57,6 +57,12 @@ defmodule Bento.Encode do
   defp list_loop([]), do: [?e]
   defp list_loop([head | tail]), do: [value(head) | list_loop(tail)]
 
+  defp list_loop(tail) do
+    raise Bento.EncodeError,
+      value: tail,
+      message: "Expected a proper list, got the tail: #{inspect(tail)}"
+  end
+
   # Dictionary keys must be encoded as strings and emitted in byte-wise
   # sorted order, so keys are normalized *before* sorting. After the
   # sort, duplicates are adjacent and detected with a single comparison
@@ -116,14 +122,18 @@ defmodule Bento.Encode do
   @spec ordered_pairs([{term(), term()}]) :: iodata()
   def ordered_pairs([]), do: "de"
 
-  def ordered_pairs([{key, value} | tail]) do
-    [?d, string(normalize_key(key)), value(value) | ordered_loop(tail)]
-  end
+  def ordered_pairs(pairs), do: [?d | ordered_loop(pairs)]
 
   defp ordered_loop([]), do: [?e]
 
   defp ordered_loop([{key, value} | tail]) do
     [string(normalize_key(key)), value(value) | ordered_loop(tail)]
+  end
+
+  defp ordered_loop(other) do
+    raise Bento.EncodeError,
+      value: other,
+      message: "Expected a list of key-value pairs, got: #{inspect(other)}"
   end
 
   defp normalize_key(key) when is_binary(key), do: key

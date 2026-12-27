@@ -295,7 +295,12 @@ defmodule Bento.MagnetTest do
             %Magnet{info_hash: @raw, length: Integer.pow(10, 20)},
             %Magnet{info_hash: @raw, peers: ["nohost"]},
             %Magnet{info_hash: @raw, peers: ["host:99999"]},
-            %Magnet{info_hash: @raw, peers: ["2001:db8::1:6881"]}
+            %Magnet{info_hash: @raw, peers: ["2001:db8::1:6881"]},
+            # Improper lists
+            %Magnet{info_hash: @raw, trackers: ["a" | "b"]},
+            %Magnet{info_hash: @raw, keywords: ["a" | "b"]},
+            %Magnet{info_hash: @raw, select_only: [1 | 2]},
+            %Magnet{info_hash: @raw, peers: ["a:1" | "b:2"]}
           ] do
         assert_raise MagnetError, fn -> Magnet.to_string(magnet) end
       end

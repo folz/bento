@@ -68,6 +68,11 @@ defmodule Bento.EncoderTest do
     assert to_benc([0, 1, "a", "ł", "𝄞"]) == "li0ei1e1:a2:ł4:𝄞e"
   end
 
+  test "Improper lists raise" do
+    assert_raise EncodeError, fn -> to_benc([1 | 2]) end
+    assert {:error, %EncodeError{value: "b"}} = Bento.encode(%{"list" => ["a" | "b"]})
+  end
+
   test "Range" do
     assert to_benc(1..3) == "li1ei2ei3ee"
     assert to_benc(-1..1) == "li-1ei0ei1ee"
@@ -248,6 +253,12 @@ defmodule Bento.EncoderTest do
 
     test "empty dict" do
       assert to_benc(Bento.OrderedDict.new()) == "de"
+    end
+
+    test "entries that are not pairs raise" do
+      for values <- [[:a], [{"a", 1}, :b], [{"a", 1} | :b], [{"a", 1, 2}]] do
+        assert_raise EncodeError, fn -> to_benc(Bento.OrderedDict.new(values)) end
+      end
     end
 
     test "non-canonical input round-trips byte-for-byte through dicts: :ordered" do

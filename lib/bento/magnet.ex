@@ -455,6 +455,8 @@ defmodule Bento.Magnet do
   """
   @spec to_string(t()) :: String.t() | no_return()
   def to_string(%__MODULE__{} = magnet) do
+    refuse_improper_lists!(magnet)
+
     params =
       [
         topic_params(magnet),
@@ -471,6 +473,15 @@ defmodule Bento.Magnet do
       |> Enum.concat()
 
     "magnet:?" <> Enum.join(params, "&")
+  end
+
+  # Enum raises a FunctionClauseError for them.
+  defp refuse_improper_lists!(magnet) do
+    for {field, list} when is_list(list) <- Map.from_struct(magnet),
+        List.improper?(list) do
+      raise MagnetError,
+        message: "#{field} must not be an improper list, got: #{bound(list)}"
+    end
   end
 
   defp topic_params(%{info_hash: nil, info_hash_v2: nil}) do
