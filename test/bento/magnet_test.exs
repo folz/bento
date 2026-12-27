@@ -315,6 +315,36 @@ defmodule Bento.MagnetTest do
       end
     end
 
+    # Where parse/1 splits kt: all Unicode whitespace but no-break spaces.
+    @separators [0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0x1680] ++
+                  Enum.to_list(0x2000..0x2006) ++
+                  [0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x205F, 0x3000]
+
+    test "raises on keywords that parse/1 would split" do
+      for char <- @separators,
+          space = <<char::utf8>>,
+          keyword <- [space, space <> "b", "a" <> space, "a" <> space <> "b", <<0xFF>> <> space] do
+        uri = "magnet:?xt=urn:btih:#{@hex}&kt=#{URI.encode_www_form(keyword)}"
+        assert Magnet.parse!(uri).keywords != [keyword]
+
+        for keywords <- [[keyword], ["a", keyword]] do
+          assert_raise MagnetError, ~r/^keywords must not contain whitespace/, fn ->
+            Magnet.to_string(%Magnet{info_hash: @raw, keywords: keywords})
+          end
+        end
+      end
+    end
+
+    test "renders keywords that parse/1 keeps whole" do
+      # Every other character up to U+30FF, and bytes that are not UTF-8,
+      # including the parts of a U+3000.
+      characters = for char <- Enum.to_list(0..0x30FF) -- @separators, do: <<char::utf8>>
+      keywords = characters ++ ["\uFEFF", "&b=c#d", <<0xFF>>, <<0xE3, 0x80>>, <<0x80>>]
+
+      magnet = %Magnet{info_hash: @raw, keywords: keywords}
+      assert magnet |> Magnet.to_string() |> Magnet.parse!() == magnet
+    end
+
     test "renders values up to the parser's 20-digit integer limit" do
       magnet = %Magnet{
         info_hash: @raw,
