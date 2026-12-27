@@ -183,9 +183,11 @@ defmodule Bento do
 
   # The `:as` option takes the types to convert to from the defaults of a
   # struct, but a missing date has to stay `nil`.
-  defp creation_date(%Metainfo.Torrent{"creation date": date}) do
+  defp creation_date(%Metainfo.Torrent{"creation date": date}) when is_integer(date) do
     Decoder.transform(date, as: ~U[1970-01-01 00:00:00Z])
   end
+
+  defp creation_date(%Metainfo.Torrent{"creation date": date}), do: date
 
   @doc """
   Build a magnet link from the raw bytes of a torrent metainfo file.

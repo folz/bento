@@ -55,6 +55,57 @@ defmodule Bento.MetainfoTest do
     assert torrent."creation date" == ~U[1970-01-01 00:00:00Z]
   end
 
+  test "creation date is only converted if it is a valid time" do
+    info = %{"length" => 1, "name" => "x", "piece length" => 16_384, "pieces" => <<0::160>>}
+
+    for {date, expected} <- [
+          {253_402_300_799, ~U[9999-12-31 23:59:59Z]},
+          {253_402_300_800, 253_402_300_800},
+          {"2016-02-18", "2016-02-18"},
+          {%{"year" => 2016}, %{"year" => 2016}}
+        ] do
+      data = Bento.encode!(%{"creation date" => date, "info" => info})
+
+      assert Bento.torrent!(data)."creation date" == expected
+      assert {:ok, %Torrent{"creation date": ^expected}} = Bento.torrent(data)
+      assert Bento.decode!(data, as: %Torrent{}) == %Torrent{info: info, "creation date": date}
+    end
+  end
+
+  test "encoding a torrent leaves out what the file did not have" do
+    names = %{"name" => "x", "piece length" => 16_384, "pieces" => <<0::160>>}
+    files = [%{"length" => 1, "path" => ["a"]}, %{"length" => 0, "path" => ["b"]}]
+
+    for info <- [Map.put(names, "length", 1), Map.put(names, "files", files)] do
+      torrent = Bento.torrent!(Bento.encode!(%{"announce" => "udp://a", "info" => info}))
+      encoded = Bento.encode!(torrent)
+
+      # The default of `private` is not nil.
+      info = Map.put(info, "private", 0)
+      assert Bento.decode!(encoded) == %{"announce" => "udp://a", "info" => info}
+      assert Bento.torrent!(encoded) == torrent
+    end
+  end
+
+  test "encoding a torrent writes the keys that it has, not the fields of the struct" do
+    info = Map.put(%Metainfo.SingleFile{length: 1, private: false}, :source, "s")
+    torrent = %Torrent{info: info} |> Map.put(:"url-list", ["http://a"]) |> Map.delete(:comment)
+
+    # Only nil is left out.
+    assert Bento.decode!(Bento.encode!(torrent)) == %{
+             "info" => %{"length" => 1, "private" => "false", "source" => "s"},
+             "url-list" => ["http://a"]
+           }
+  end
+
+  test "encoding a torrent only leaves out nil in files that are plain maps" do
+    ordered = Bento.decode!("d4:pathl1:ae6:lengthi1ee", dicts: :ordered)
+    info = %Metainfo.MultiFile{files: [ordered, %{length: 2, path: nil}]}
+
+    assert Bento.encode!(info) ==
+             "d5:filesld4:pathl1:ae6:lengthi1eed6:lengthi2eee7:privatei0ee"
+  end
+
   # Some clients write nonstandard "name.utf-8"/"path.utf-8" keys; see issue #14.
   test "torrent file (single) with .utf-8 keys is decoded" do
     data =

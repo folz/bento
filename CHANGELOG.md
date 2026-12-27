@@ -32,7 +32,12 @@ edge-case behaviors changed, so this is a major release.
   Configurable via the `:decoding_integer_digit_limit` application
   environment key (compile-time).
 * `Bento.torrent/1` returns `nil` for a missing `announce-list` or
-  `creation date`, instead of `[[]]` and 1970-01-01.
+  `creation date`, instead of `[[]]` and 1970-01-01. These are the new
+  defaults of `Bento.Metainfo.Torrent`, so `Bento.decode/2` with
+  `as: %Bento.Metainfo.Torrent{}` no longer converts the `creation date`
+  to a `DateTime`; only `Bento.torrent/1` does.
+* Encoding a `Bento.Metainfo` struct leaves out fields that are `nil`,
+  also those of its `files`, instead of writing them as the string `null`.
 * The internal `Bento.Encode.__using__/1` macro (an undocumented
   implementation detail) was removed.
 
