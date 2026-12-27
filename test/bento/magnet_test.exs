@@ -435,6 +435,23 @@ defmodule Bento.MagnetTest do
       assert Magnet.from_torrent!(data).length == 150
     end
 
+    test "does not require BEP-47 symlinks to have a length" do
+      symlink = %{"attr" => "l", "symlink path" => ["a"]}
+      files = [%{"length" => 100, "path" => ["a"]}, Map.put(symlink, "path", ["b"])]
+
+      tree = %{
+        "a" => %{"" => %{"length" => 100, "pieces root" => <<0::256>>}},
+        "b" => %{"" => symlink}
+      }
+
+      for info <- [
+            %{"files" => files, "pieces" => <<0::160>>},
+            %{"file tree" => tree, "meta version" => 2}
+          ] do
+        assert Magnet.from_torrent!(Bento.encode!(%{"info" => info})).length == 100
+      end
+    end
+
     test "builds a hybrid magnet link from a BEP-52 hybrid torrent" do
       data =
         Bento.encode!(%{
@@ -474,6 +491,16 @@ defmodule Bento.MagnetTest do
       assert magnet.info_hash == nil
       assert magnet.info_hash_v2 == :crypto.hash(:sha256, Bento.encode!(info))
       assert magnet.length == 60
+    end
+
+    test "gives no length for file trees that BEP-52 forbids" do
+      file = %{"" => %{"length" => 42, "pieces root" => <<0::256>>}}
+
+      # The root is a file, or a file has siblings.
+      for tree <- [file, %{"x" => Map.put(file, "y", file)}] do
+        info = %{"file tree" => tree, "meta version" => 2}
+        assert Magnet.from_torrent!(Bento.encode!(%{"info" => info})).length == nil
+      end
     end
 
     test "returned strings do not retain the torrent binary" do
