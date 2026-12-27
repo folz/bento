@@ -161,7 +161,8 @@ defmodule Bento do
   end
 
   @doc """
-  Like `decode`, but ensures the data is a valid torrent metainfo file.
+  Like `decode`, but ensures the data is a torrent metainfo file with a
+  valid info dictionary.
 
   Only the v1 part of a torrent is decoded. BEP-52 torrents without one
   (v2-only) return an error; use `magnet/1` or
@@ -177,7 +178,7 @@ defmodule Bento do
   end
 
   @doc """
-  Like `decode!`, but ensures the data is a valid torrent metainfo file.
+  Like `torrent/1`, but raises an exception on error.
   """
   @spec torrent!(iodata()) :: Metainfo.Torrent.t() | no_return()
   def torrent!(iodata) do
