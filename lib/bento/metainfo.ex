@@ -101,6 +101,14 @@ defmodule Bento.Metainfo do
   alias Bento.Decoder
   alias Bento.OrderedDict
 
+  # BEP-52: "Implementations must check this field first and indicate that
+  # a torrent is of a newer version than they can handle".
+  defguardp is_newer_version(version) when is_integer(version) and version > 2
+
+  def info(%{info: %{"meta version" => version}}) when is_newer_version(version) do
+    newer_version(version)
+  end
+
   def info(torrent = %{info: %{"files" => _}}) do
     with :ok <- validate(torrent.info) do
       {:ok, Decoder.transform(torrent.info, as: %MultiFile{})}
@@ -219,7 +227,8 @@ defmodule Bento.Metainfo do
       "33395da120c9a4758e896ded4dec5f2495c9973f"
 
   Returns an error for torrents with no v1 data (BEP-52 v2-only
-  torrents have no `pieces` key); see `info_hash_v2/1` for those.
+  torrents have no `pieces` key); see `info_hash_v2/1` for those. A
+  `meta version` newer than 2 is an error, too.
   """
   @spec info_hash(iodata()) :: {:ok, <<_::160>>} | failure
         when failure: {:error, Bento.SyntaxError.t() | String.t()}
@@ -266,13 +275,35 @@ defmodule Bento.Metainfo do
   defp raw_info(metainfo) do
     with {:ok, %OrderedDict{} = meta} <- decode_dict(metainfo) do
       case {Enum.count(meta, fn {key, _} -> key == "info" end), OrderedDict.fetch(meta, "info")} do
-        {1, {:ok, %OrderedDict{} = info}} -> {:ok, info}
+        {1, {:ok, %OrderedDict{} = info}} -> check_version(info)
         {1, {:ok, _other}} -> {:error, "Invalid metainfo file: info is not a dictionary"}
         {0, _} -> {:error, "Invalid metainfo file: missing info dictionary"}
         # Duplicate keys would make the hash ambiguous.
         {_, _} -> {:error, "Invalid metainfo file: duplicate info dictionary"}
       end
     end
+  end
+
+  # `Bento.Magnet.from_torrent/1` uses this as well.
+  @doc false
+  @spec check_version(OrderedDict.t()) ::
+          {:ok, OrderedDict.t()} | {:error, String.t()}
+  def check_version(info) do
+    case OrderedDict.fetch(info, "meta version") do
+      {:ok, version} when is_newer_version(version) -> newer_version(version)
+      _ -> {:ok, info}
+    end
+  end
+
+  # The message has to stay short even if the version has 1024 digits.
+  defp newer_version(version) do
+    version =
+      case Integer.to_string(version) do
+        <<digits::binary-size(32), _, _::binary>> -> digits <> "..."
+        digits -> digits
+      end
+
+    {:error, "Unsupported metainfo file: meta version #{version}"}
   end
 
   defp decode_dict(metainfo) do

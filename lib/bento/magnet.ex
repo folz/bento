@@ -75,6 +75,7 @@ defmodule Bento.Magnet do
   """
 
   alias Bento.MagnetError
+  alias Bento.Metainfo
   alias Bento.OrderedDict
 
   @type select_item :: non_neg_integer() | Range.t()
@@ -623,7 +624,7 @@ defmodule Bento.Magnet do
 
   Returns `{:error, %Bento.SyntaxError{}}` when the input isn't valid
   Bencoding, and `{:error, %Bento.MagnetError{}}` when it is not a
-  torrent metainfo dictionary.
+  torrent metainfo dictionary or has a `meta version` newer than 2.
   """
   @spec from_torrent(iodata()) :: {:ok, t()} | failure
         when failure: {:error, MagnetError.t() | Bento.SyntaxError.t()}
@@ -656,7 +657,7 @@ defmodule Bento.Magnet do
     case Enum.count(meta, fn {key, _} -> key == "info" end) do
       1 ->
         case OrderedDict.fetch(meta, "info") do
-          {:ok, %OrderedDict{} = info} -> {:ok, info}
+          {:ok, %OrderedDict{} = info} -> check_version(info)
           {:ok, _other} -> invalid_metainfo("info is not a dictionary")
         end
 
@@ -669,6 +670,12 @@ defmodule Bento.Magnet do
   end
 
   defp fetch_info(_other), do: invalid_metainfo("not a dictionary")
+
+  defp check_version(info) do
+    with {:error, message} <- Metainfo.check_version(info) do
+      {:error, %MagnetError{message: message}}
+    end
+  end
 
   defp invalid_metainfo(reason) do
     {:error, %MagnetError{message: "Invalid metainfo file: #{reason}"}}

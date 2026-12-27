@@ -104,6 +104,8 @@ edge-case behaviors changed, so this is a major release.
 
 ### Fixed
 
+* `Bento.torrent/1` refuses torrents with a `meta version` newer than 2,
+  as BEP-52 requires, instead of decoding them as v1 torrents.
 * Parse errors no longer embed the entire remaining input in the
   error/exception message (previously a truncated multi-megabyte file
   produced a multi-megabyte message).

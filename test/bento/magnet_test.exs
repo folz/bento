@@ -544,6 +544,16 @@ defmodule Bento.MagnetTest do
                Magnet.from_torrent(Bento.encode!(%{"info" => %{"name" => "x"}}))
     end
 
+    test "rejects torrents of a newer meta version" do
+      v1 = %{"length" => 1, "name" => "x", "pieces" => <<0::160>>}
+
+      for info <- [%{"meta version" => 3}, Map.put(v1, "meta version", 3)] do
+        data = Bento.encode!(%{"info" => info})
+        assert {:error, %MagnetError{message: msg}} = Magnet.from_torrent(data)
+        assert msg == "Unsupported metainfo file: meta version 3"
+      end
+    end
+
     test "rejects duplicate info dictionaries" do
       info = "d6:lengthi1e4:name1:x6:pieces20:#{<<0::160>>}e"
       data = "d4:info#{info}4:info#{info}e"
