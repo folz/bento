@@ -128,6 +128,11 @@ defmodule Bento.MagnetTest do
             "urn:btih:" <> String.duplicate("zz", 20),
             # 32 chars, not base32 (0 and 1 are not in the alphabet)
             "urn:btih:" <> String.duplicate("01", 16),
+            # 32 chars of padded base32, only 19, 18, 17 and 16 bytes
+            "urn:btih:" <> String.duplicate("a", 31) <> "=",
+            "urn:btih:" <> String.duplicate("a", 29) <> "===",
+            "urn:btih:" <> String.duplicate("a", 28) <> "====",
+            "urn:btih:" <> String.duplicate("a", 26) <> "======",
             # v2: valid hex, wrong multihash prefix
             "urn:btmh:1120" <> @v2_hex,
             # v2: truncated digest

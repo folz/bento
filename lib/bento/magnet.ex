@@ -299,10 +299,12 @@ defmodule Bento.Magnet do
     end
   end
 
+  # `padding: false` makes "=" optional instead of refusing it, so 32
+  # characters that include padding decode to fewer than 20 bytes.
   defp btih!(string) when byte_size(string) == 32 do
     case Base.decode32(string, case: :mixed, padding: false) do
-      {:ok, hash} -> hash
-      :error -> raise MagnetError, message: "Invalid v1 info-hash, bad base32: #{bound(string)}"
+      {:ok, <<hash::binary-size(20)>>} -> hash
+      _ -> raise MagnetError, message: "Invalid v1 info-hash, bad base32: #{bound(string)}"
     end
   end
 
