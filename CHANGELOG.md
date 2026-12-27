@@ -31,6 +31,8 @@ edge-case behaviors changed, so this is a major release.
   excessive big-integer conversion cost on adversarial input.
   Configurable via the `:decoding_integer_digit_limit` application
   environment key (compile-time).
+* `Bento.torrent/1` returns `nil` for a missing `announce-list` or
+  `creation date`, instead of `[[]]` and 1970-01-01.
 * The internal `Bento.Encode.__using__/1` macro (an undocumented
   implementation detail) was removed.
 

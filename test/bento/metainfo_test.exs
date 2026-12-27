@@ -36,6 +36,25 @@ defmodule Bento.MetainfoTest do
     assert List.first(torrent.info.files).length == 309_931_842
   end
 
+  test "fields missing from the file are nil" do
+    info = %{"length" => 1, "name" => "x", "piece length" => 16_384, "pieces" => <<0::160>>}
+    data = Bento.encode!(%{"info" => info})
+    torrent = Bento.torrent!(data)
+
+    assert Bento.torrent(data) == {:ok, torrent}
+    assert %{torrent | info: nil} == %Torrent{}
+    assert torrent."announce-list" == nil
+    assert torrent."creation date" == nil
+
+    # What used to be the defaults are values a file can have.
+    data = Bento.encode!(%{"announce-list" => [[]], "creation date" => 0, "info" => info})
+    torrent = Bento.torrent!(data)
+
+    assert Bento.torrent(data) == {:ok, torrent}
+    assert torrent."announce-list" == [[]]
+    assert torrent."creation date" == ~U[1970-01-01 00:00:00Z]
+  end
+
   # Some clients write nonstandard "name.utf-8"/"path.utf-8" keys; see issue #14.
   test "torrent file (single) with .utf-8 keys is decoded" do
     data =

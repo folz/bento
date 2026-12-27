@@ -62,26 +62,29 @@ defmodule Bento.Metainfo do
   defmodule Torrent do
     @moduledoc """
     A struct representing a torrent metainfo file.
+
+    Fields that the file does not have are `nil`.
     """
 
     alias Bento.Metainfo.{SingleFile, MultiFile}
 
     defstruct info: nil,
               announce: nil,
-              "announce-list": [[]],
-              "creation date": ~U[1970-01-01 00:00:00Z],
+              "announce-list": nil,
+              "creation date": nil,
               comment: nil,
               "created by": nil,
               encoding: nil
 
     @type t :: %__MODULE__{
             info: SingleFile.t() | MultiFile.t(),
-            announce: String.t(),
-            "announce-list": [[String.t()]],
-            "creation date": integer(),
-            comment: String.t(),
-            "created by": String.t(),
-            encoding: String.t()
+            announce: String.t() | nil,
+            "announce-list": [[String.t()]] | nil,
+            # An integer only if it is out of range for a DateTime.
+            "creation date": DateTime.t() | integer() | nil,
+            comment: String.t() | nil,
+            "created by": String.t() | nil,
+            encoding: String.t() | nil
           }
   end
 
