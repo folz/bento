@@ -303,6 +303,33 @@ defimpl Bento.Encoder, for: Bento.OrderedDict do
   def encode(%{values: values}), do: Bento.Encode.ordered_pairs(values)
 end
 
+# A `nil` in these structs stands for a key that the file does not have. This
+# is not derived with `skip_nil: true`, because that would ignore keys that
+# were added with `Map.put/3`, and the files of a torrent are plain maps.
+defimpl Bento.Encoder,
+  for: [
+    Bento.Metainfo.SingleFile,
+    Bento.Metainfo.MultiFile,
+    Bento.Metainfo.Torrent
+  ] do
+  def encode(struct) do
+    struct |> Map.from_struct() |> without_nil() |> Bento.Encode.dict()
+  end
+
+  defp without_nil(map) do
+    for {key, value} <- map, value != nil, into: %{} do
+      {key, files(key, value)}
+    end
+  end
+
+  defp files(:files, [file | rest]) when is_non_struct_map(file) do
+    [without_nil(file) | files(:files, rest)]
+  end
+
+  defp files(:files, [other | rest]), do: [other | files(:files, rest)]
+  defp files(_key, value), do: value
+end
+
 defimpl Bento.Encoder, for: Any do
   defmacro __deriving__(module, struct, opts) do
     fields = fields_to_encode(struct, opts)

@@ -34,9 +34,9 @@ defmodule Bento.Metainfo do
             pieces: String.t(),
             private: integer(),
             name: String.t(),
-            "name.utf-8": String.t(),
+            "name.utf-8": String.t() | nil,
             length: integer(),
-            md5sum: String.t()
+            md5sum: String.t() | nil
           }
   end
 
@@ -68,33 +68,44 @@ defmodule Bento.Metainfo do
             pieces: String.t(),
             private: integer(),
             name: String.t(),
-            "name.utf-8": String.t()
+            "name.utf-8": String.t() | nil
           }
   end
 
   defmodule Torrent do
     @moduledoc """
     A struct representing a torrent metainfo file.
+
+    Fields that the file does not have are `nil`. In `info`, a missing
+    `private` is `0`, and the missing `path` of a file is `[]`.
+
+    `Bento.torrent/1` converts the `creation date` to a `DateTime`. It stays
+    an integer if it is out of range for one.
+
+    This struct is for reading. Encoding it usually gives another info-hash,
+    because the keys that Bento does not know are gone and a missing
+    `private` becomes `0`. A `DateTime` cannot be encoded at all. To edit a
+    torrent file, use `Bento.decode/2` without `:as`, which keeps everything.
     """
 
     alias Bento.Metainfo.{SingleFile, MultiFile}
 
     defstruct info: nil,
               announce: nil,
-              "announce-list": [[]],
-              "creation date": ~U[1970-01-01 00:00:00Z],
+              "announce-list": nil,
+              "creation date": nil,
               comment: nil,
               "created by": nil,
               encoding: nil
 
     @type t :: %__MODULE__{
             info: SingleFile.t() | MultiFile.t(),
-            announce: String.t(),
-            "announce-list": [[String.t()]],
-            "creation date": integer(),
-            comment: String.t(),
-            "created by": String.t(),
-            encoding: String.t()
+            announce: String.t() | nil,
+            "announce-list": [[String.t()]] | nil,
+            "creation date": DateTime.t() | integer() | nil,
+            comment: String.t() | nil,
+            "created by": String.t() | nil,
+            encoding: String.t() | nil
           }
   end
 

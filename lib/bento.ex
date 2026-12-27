@@ -175,7 +175,7 @@ defmodule Bento do
   def torrent(iodata) do
     with {:ok, decoded} <- decode(iodata, as: %Metainfo.Torrent{}),
          {:ok, info} <- Metainfo.info(decoded) do
-      {:ok, struct(decoded, info: info)}
+      {:ok, struct(decoded, info: info, "creation date": creation_date(decoded))}
     end
   end
 
@@ -185,8 +185,16 @@ defmodule Bento do
   @spec torrent!(iodata()) :: Metainfo.Torrent.t() | no_return()
   def torrent!(iodata) do
     decoded = decode!(iodata, as: %Metainfo.Torrent{})
-    struct(decoded, info: Metainfo.info!(decoded))
+    struct(decoded, info: Metainfo.info!(decoded), "creation date": creation_date(decoded))
   end
+
+  # The `:as` option takes the types to convert to from the defaults of a
+  # struct, but a missing date has to stay `nil`.
+  defp creation_date(%Metainfo.Torrent{"creation date": date}) when is_integer(date) do
+    Decoder.transform(date, as: ~U[1970-01-01 00:00:00Z])
+  end
+
+  defp creation_date(%Metainfo.Torrent{"creation date": date}), do: date
 
   @doc """
   Build a magnet link from the raw bytes of a torrent metainfo file.
