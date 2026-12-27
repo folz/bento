@@ -198,7 +198,13 @@ defmodule Bento.MagnetTest do
             "#{String.duplicate("a", 64)}:6881",
             "%5Bzz::1%5D:6881",
             "%5B1.2.3.4%5D:6881",
-            "%5B1:2:3%5D:6881"
+            "%5B1:2:3%5D:6881",
+            # Neither IPv4 literals nor hostnames
+            "256.0.0.1:6881",
+            "192.0.2:6881",
+            "192.0.2.7.1:6881",
+            "192.0.2.07:6881",
+            "3221225991:6881"
           ] do
         assert {:error, %MagnetError{message: "Invalid peer address" <> _}} =
                  Magnet.parse("magnet:?xt=urn:btih:#{@hex}&x.pe=#{peer}")
@@ -208,7 +214,9 @@ defmodule Bento.MagnetTest do
     test "accepts hostname, IPv4, and bracketed IPv6 peer addresses" do
       peers = [
         "tracker-1.example.com:6881",
+        "192.0.2.7.example.com:6881",
         "192.0.2.7:6881",
+        "255.255.255.255:6881",
         "[2001:db8::1]:6881",
         "[::ffff:192.0.2.7]:6881"
       ]

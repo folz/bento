@@ -151,9 +151,11 @@ if Code.ensure_loaded?(ExUnitProperties) do
     end
 
     defp peer do
-      # Hosts must satisfy the RFC 1123 label grammar (up to 63 chars).
+      # Hosts must satisfy the RFC 1123 label grammar (up to 63 chars), and
+      # those without a letter would have to be IPv4 literals.
       gen all(
             host <- string(:alphanumeric, min_length: 1, max_length: 63),
+            host =~ ~r/[a-zA-Z]/,
             port <- integer(1..65_535)
           ) do
         "#{host}:#{port}"

@@ -360,7 +360,7 @@ defmodule Bento.Magnet do
   end
 
   # RFC 1123 hostname: dot-separated alphanumeric labels of up to 63
-  # characters, hyphens allowed inside. IPv4 literals match it too.
+  # characters, hyphens allowed inside.
   @peer_label ~S"[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
   @peer_host_regex Regex.compile!("^#{@peer_label}(\\.#{@peer_label})*\\z")
 
@@ -374,7 +374,18 @@ defmodule Bento.Magnet do
   end
 
   defp valid_peer_host?(host) do
-    byte_size(host) in 1..253 and Regex.match?(@peer_host_regex, host)
+    cond do
+      byte_size(host) > 253 -> false
+      # The last label of a hostname is alphabetic (RFC 1123, 2.1), so
+      # digits and dots alone can only be an IPv4 literal.
+      host =~ ~r/^[0-9.]+\z/ -> ipv4_literal?(host)
+      true -> Regex.match?(@peer_host_regex, host)
+    end
+  end
+
+  # Strict: four numbers without leading zeros, which some read as octal.
+  defp ipv4_literal?(host) do
+    match?({:ok, _}, :inet.parse_ipv4strict_address(String.to_charlist(host)))
   end
 
   defp ipv6_literal?(inner) do
