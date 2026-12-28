@@ -248,15 +248,17 @@ defmodule Bento.MagnetTest do
     test "limits peer hostnames to 253 bytes" do
       # The last label is within its own limit of 63 either way.
       [longest, too_long] =
-        for last <- [61, 62] do
-          Enum.map_join([63, 63, 63, last], ".", &String.duplicate("a", &1)) <> ":65535"
-        end
+        for last <- [61, 62],
+            do: Enum.map_join([63, 63, 63, last], ".", &String.duplicate("a", &1))
 
       uri = "magnet:?xt=urn:btih:#{@hex}&x.pe="
-      assert Magnet.parse!(uri <> longest).peers == [longest]
 
-      assert {:error, %MagnetError{message: "Invalid peer address" <> _}} =
-               Magnet.parse(uri <> too_long)
+      for port <- [":1", ":65535"] do
+        assert Magnet.parse!(uri <> longest <> port).peers == [longest <> port]
+
+        assert {:error, %MagnetError{message: "Invalid peer address" <> _}} =
+                 Magnet.parse(uri <> too_long <> port)
+      end
     end
 
     test "error messages stay bounded on oversized values" do
