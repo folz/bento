@@ -8,7 +8,7 @@ the rules for torrent files and magnet links.
 
 **Bencoding conforms.** By default, the decoder accepts exactly what BEP-3
 allows, returns the right value, and reports where invalid input goes wrong. The
-one exception is a documented limit of 1,024 digits for integers. The encoder
+one exception is a configurable limit of 1,024 digits for integers. The encoder
 only emits what BEP-3 allows, unless it is given an `OrderedDict` or a
 `Fragment`.
 
@@ -44,15 +44,16 @@ symlinks like other files. `magnet/1` considers both keys.
 Each of these has a test in `test/spec_model/` or `test/bento/`, so that it does
 not change by accident.
 
-**Integers have at most 1,024 digits.** BEP-3 says "Integers have no size
-limitation." The limit protects against slow conversions, and libtorrent already
-stops at 64 bits. The encoder has no limit, so Bento cannot read everything it
-writes, for example `10 ** 1024`. (String lengths are limited to 16 digits, but
-no input is that long.)
+**Integers have at most 1,024 digits,** unless `:decoding_integer_digit_limit` is
+configured differently. BEP-3 says "Integers have no size limitation." The limit
+protects against slow conversions, and libtorrent already stops at 64 bits. The
+encoder has no limit, so by default Bento cannot read everything it writes, for
+example `10 ** 1024`. (String lengths are limited to 16 digits, but no input is
+that long.)
 
 **Magnet links have at most 10,000 parameters, keywords and select-only items,**
-and numbers of up to 20 digits. No BEP sets a limit. This one keeps short items
-from taking up many times the size of the link in memory.
+and numbers of up to 20 digits. No BEP sets a limit. Without one, parsing a link
+of 10 MB could take 1.3 GB of memory.
 
 **`magnet/1` leaves out what does not fit into a link:** all but the first 4,000
 trackers and the first 4,000 web seeds, and lengths of more than 20 digits.
@@ -67,6 +68,10 @@ links
 
 BEP-9 does not mention these cases, but says that "`xt` is the only mandatory
 parameter". So a client could ignore what it cannot use, and libtorrent does.
+
+It does not define hostnames either. In peer addresses, Bento refuses hosts made
+only of numbers, like `1.2.3` or `0x7f.1`, unless they are an IPv4 address: many
+programs would read them as one.
 
 **`magnet/1` falls back to `announce`** if `announce-list` is present but has no
 usable URL. BEP-12 says that "the client will ignore the "announce" key" then.
@@ -116,6 +121,7 @@ The bencoded example in BEP-52 is itself invalid: it has `5:length` for
   tests compare the hashes with those of the original bytes.
 * BEP-52 wants a newer `meta version` to be reported "before performing other
   validations". If the keys are not sorted, `torrent/1` reports that instead.
+* If a key is repeated, `magnet/1` uses the first value, as libtorrent does.
 * `magnet/1` does not count padding files and symlinks towards the length, not
   even in v2 file trees, where no BEP defines `attr`. libtorrent refuses v2
   torrents with padding files there.
@@ -149,7 +155,8 @@ valid encodings. A test checks that they agree on the 20,979 encodings of up to
   report. The last byte takes all 256 values. The bytes before it take 11, as
   the grammar treats every other byte like one of those. Strings are not
   extended once they are invalid, because the decoder has to report that byte.
-* *Every way to nest* up to 10 lists and dictionaries, and some with 1,000.
+* *Every way to nest* up to 10 lists and dictionaries, with and without other
+  values around the nested one, and some with 1,000.
 * *The inside.* On request, a test traces the private functions of the parser,
   and compares its position, stack and values with the model after every byte.
 
@@ -164,10 +171,11 @@ field.
 **Magnet links:** each parameter in turn, for example every percent escape,
 12,666 peer addresses, and every combination of 3 out of 13 parameters.
 
-**The tests themselves.** To see what Bento's tests notice, 682 small errors were
-planted in its code, one at a time: a changed number, operator or string, or a
-missing clause. The tests noticed 636 of them. Of the others, 29 had no effect,
-and 17 only changed the wording of an error message.
+**The tests themselves.** To see what the tests notice, 758 small errors were
+planted in Bento's code, one at a time and in all of its modules: a changed
+number, operator or string, or a missing clause. The tests noticed 702 of them.
+Of the others, 35 had no effect, and 21 only changed the wording of an error
+message.
 
 **Not covered:**
 
@@ -176,7 +184,9 @@ and 17 only changed the wording of an error message.
   leads to the same state, for example in the 2,000th entry of a list, they
   would not notice.
 * BEP-52's hash trees. Neither Bento nor these tests verify them.
-* Other implementations. They were compared by hand, not in the tests.
+* What was only done once, for this report: the comparison with other
+  implementations, and the planted errors. The scripts for them are not in the
+  repository.
 
 ## Running the tests
 

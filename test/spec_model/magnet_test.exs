@@ -255,7 +255,9 @@ defmodule Bento.SpecModel.MagnetTest do
       end
     end
 
-    test "take exactly the peer addresses BEP-9 allows" do
+    # BEP-9 does not define "hostname". That a host made only of numbers has to
+    # be an IPv4 address is Bento's choice.
+    test "take exactly the peer addresses that the model allows" do
       {valid, invalid} = Enum.split_with(addresses(), &Peer.valid?/1)
       assert {length(valid), length(invalid)} == {2_644, 10_022}
       assert Enum.reject(valid, &peer_accepted?/1) == []
@@ -404,7 +406,10 @@ defmodule Bento.SpecModel.MagnetTest do
       for(port <- strings(~c"016-\n", 4), do: "h:" <> port),
       for(port <- [65_535, 65_536, 99_999], do: "h:#{port}"),
       for(size <- 62..64, do: String.duplicate("a", size) <> ":80"),
-      for(size <- 252..254, do: binary_part(String.duplicate("a.a", 90), 0, size) <> ":80"),
+      for(
+        size <- 252..254,
+        do: String.duplicate("a", size - 200) <> String.duplicate(".a", 100) <> ":80"
+      ),
       for(
         byte <- 0..255,
         host <- [<<byte, "a">>, <<"a", byte>>, <<"a", byte, "a">>],

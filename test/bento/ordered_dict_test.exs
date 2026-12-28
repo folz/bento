@@ -47,6 +47,13 @@ defmodule Bento.OrderedDictTest do
       assert default == :default
       assert unchanged == dict()
     end
+
+    test "uses the first of several entries with the same key, and pop removes all" do
+      dict = OrderedDict.new([{"a", 1}, {"b", 2}, {"a", 3}])
+      assert dict["a"] == 1
+      assert put_in(dict["a"], 4).values == [{"a", 4}, {"b", 2}, {"a", 3}]
+      assert {1, %{values: [{"b", 2}]}} = Access.pop(dict, "a")
+    end
   end
 
   describe "Enumerable" do

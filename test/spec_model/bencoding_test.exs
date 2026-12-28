@@ -139,7 +139,8 @@ defmodule Bento.SpecModel.BencodingTest do
       long = for kinds <- [[:list], [:dict], [:list, :dict]], do: repeat(kinds, 1_000)
 
       for nesting <- short ++ long,
-          value = nest(nesting),
+          siblings? <- [false, true],
+          value = nest(nesting, siblings?),
           input = Bep3.encode(value),
           cut = binary_part(input, 0, byte_size(input) - 1),
           mode <- @modes do
@@ -413,11 +414,13 @@ defmodule Bento.SpecModel.BencodingTest do
 
   defp repeat(kinds, depth), do: kinds |> Stream.cycle() |> Enum.take(depth)
 
-  # Each container has other values before and after the nested one.
-  defp nest(kinds) do
+  # Siblings are other values before and after the nested one.
+  defp nest(kinds, siblings?) do
     Enum.reduce(kinds, "x", fn
-      :list, value -> [0, value, 1]
-      :dict, value -> {:dict, [{"a", 0}, {"b", value}, {"c", 1}]}
+      :list, value when siblings? -> [0, value, 1]
+      :list, value -> [value]
+      :dict, value when siblings? -> {:dict, [{"a", 0}, {"b", value}, {"c", 1}]}
+      :dict, value -> {:dict, [{"b", value}]}
     end)
   end
 
