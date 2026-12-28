@@ -175,11 +175,13 @@ defmodule Bento do
   `Bento.Metainfo.info_hash_v2/1` for those.
 
   File names and paths are returned as they are in the torrent. They can
-  lead out of the download directory, for example with `..`, so check the
-  `name` and each part of a `path` before writing files:
+  lead out of the download directory, for example with `..`, or have so
+  many parts that it takes minutes to join them. So check the `name` and
+  the parts of a `path` before writing files:
 
-      iex> safe? = &(&1 not in ["", ".", ".."] and &1 == Path.basename(&1))
-      iex> Enum.all?(["name", "..", "..", ".bashrc"], safe?)
+      iex> parts = ["name", "..", "..", ".bashrc"]
+      iex> plain? = &(&1 not in ["", ".", ".."] and &1 == Path.basename(&1))
+      iex> length(parts) <= 100 and Enum.all?(parts, plain?)
       false
 
   Then append them to the download directory with `Path.join/1`.
