@@ -265,6 +265,51 @@ defmodule Bento.MagnetTest do
       assert byte_size(error.message) < 200
     end
 
+    test "limits parameters, keywords, and select-only items to 10,000" do
+      # The xt parameter counts as well, and so do empty and unknown ones.
+      for {params, max, name} <- [
+            {&String.duplicate("&tr=a", &1), 9_999, "parameters"},
+            {&String.duplicate("&x=a", &1), 9_999, "parameters"},
+            {&String.duplicate("&", &1), 9_999, "parameters"},
+            {&("&kt=" <> String.duplicate("a+", &1)), 10_000, "keywords"},
+            {&String.duplicate("&kt=a+b", div(&1, 2) + rem(&1, 2)), 10_000, "keywords"},
+            {&("&so=" <> Enum.map_join(1..&1, ",", fn i -> i end)), 10_000,
+             "select-only (so) items"}
+          ] do
+        uri = "magnet:?xt=urn:btih:#{@hex}"
+        assert {:ok, %Magnet{}} = Magnet.parse(uri <> params.(max))
+
+        assert Magnet.parse(uri <> params.(max + 1)) ==
+                 {:error, %MagnetError{message: "Too many #{name}, the limit is 10000"}}
+      end
+    end
+
+    test "takes little memory for adversarial input" do
+      many = &String.duplicate(&1, 500_000)
+
+      for params <- [
+            many.("&"),
+            many.("&a"),
+            many.("&tr=a"),
+            "&kt=" <> many.("+"),
+            "&kt=" <> many.("a+"),
+            many.("&kt=a"),
+            "&so=0" <> many.(","),
+            "&so=0" <> many.(",0")
+          ] do
+        uri = "magnet:?xt=urn:btih:#{@hex}" <> params
+
+        {pid, ref} =
+          spawn_monitor(fn ->
+            # In words, so 8 MB. A list of all parts would take several times that.
+            Process.flag(:max_heap_size, %{size: 1_000_000, kill: true, error_logger: false})
+            Magnet.parse(uri)
+          end)
+
+        assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
+      end
+    end
+
     test "parse!/1 raises on malformed input" do
       assert_raise MagnetError, fn -> Magnet.parse!("magnet:?dn=x") end
     end
@@ -370,8 +415,26 @@ defmodule Bento.MagnetTest do
       characters = for char <- Enum.to_list(0..0x30FF) -- @separators, do: <<char::utf8>>
       keywords = characters ++ ["\uFEFF", "&b=c#d", <<0xFF>>, <<0xE3, 0x80>>, <<0x80>>]
 
-      magnet = %Magnet{info_hash: @raw, keywords: keywords}
-      assert magnet |> Magnet.to_string() |> Magnet.parse!() == magnet
+      for keywords <- Enum.chunk_every(keywords, 10_000) do
+        magnet = %Magnet{info_hash: @raw, keywords: keywords}
+        assert magnet |> Magnet.to_string() |> Magnet.parse!() == magnet
+      end
+    end
+
+    test "raises on more items than parse/1 accepts" do
+      for {field, item, max, name} <- [
+            {:trackers, "a", 9_999, "parameters"},
+            {:peers, "a:1", 9_999, "parameters"},
+            {:keywords, "a", 10_000, "keywords"},
+            {:select_only, 1, 10_000, "select-only (so) items"}
+          ] do
+        magnet = &struct(%Magnet{info_hash: @raw}, [{field, List.duplicate(item, &1)}])
+        assert max |> magnet.() |> Magnet.to_string() |> Magnet.parse!() == magnet.(max)
+
+        assert_raise MagnetError, "Too many #{name}, the limit is 10000", fn ->
+          Magnet.to_string(magnet.(max + 1))
+        end
+      end
     end
 
     test "renders values up to the parser's 20-digit integer limit" do
@@ -656,6 +719,22 @@ defmodule Bento.MagnetTest do
         # A sub-binary into the torrent would reference all of its bytes.
         assert :binary.referenced_byte_size(string) == byte_size(string)
       end
+    end
+
+    test "drops trackers and web seeds past the first 4,000, keeping the struct renderable" do
+      urls = for i <- 1..10_000, do: "http://example.com/#{i}"
+
+      data =
+        Bento.encode!(%{
+          "announce-list" => [urls],
+          "url-list" => urls,
+          "info" => %{"length" => 1, "name" => "a", "pieces" => "", "meta version" => 2}
+        })
+
+      magnet = Magnet.from_torrent!(data)
+      assert magnet.trackers == Enum.take(urls, 4_000)
+      assert magnet.web_seeds == Enum.take(urls, 4_000)
+      assert magnet |> Magnet.to_string() |> Magnet.parse!() == magnet
     end
 
     test "drops lengths past the rendering bound, keeping the struct renderable" do

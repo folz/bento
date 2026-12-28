@@ -66,8 +66,12 @@ defmodule Bento.Magnet do
       literal, malformed percent-encoding, and non-numeric lengths and
       indices,
     * integer parameters are limited to 20 digits, so adversarial input
-      cannot force large big-integer conversions. The same bounds apply
-      when rendering, so rendered URIs always parse back.
+      cannot force large big-integer conversions,
+    * a URI is limited to 10,000 parameters (including ignored ones),
+      10,000 keywords and 10,000 select-only items, so adversarial input
+      cannot take up many times its own size in memory.
+
+  The same bounds apply when rendering, so rendered URIs always parse back.
 
   Unknown parameters are ignored. Parameters with empty values are
   ignored. Numbered parameters (`tr.1`, `tr.2`, ...) are treated as
@@ -112,6 +116,12 @@ defmodule Bento.Magnet do
   @max_integer_digits 20
   @max_integer_value Integer.pow(10, @max_integer_digits)
 
+  # Bounds the number of parameters, keywords and select-only items in the
+  # same way. In a URI, each can be as short as two bytes, but in a list it
+  # takes at least 40, and several times that while the list grows. So
+  # strings must not be split into more parts than this, either.
+  @max_items 10_000
+
   @doc """
   Parse a magnet URI.
 
@@ -146,7 +156,8 @@ defmodule Bento.Magnet do
       uri
       |> String.trim()
       |> query!()
-      |> String.split("&")
+      |> String.split("&", parts: @max_items + 1)
+      |> limited!("parameters")
       |> Enum.reduce(%__MODULE__{}, &put_pair(&2, &1))
 
     if magnet.info_hash == nil and magnet.info_hash_v2 == nil do
@@ -159,9 +170,17 @@ defmodule Bento.Magnet do
         web_seeds: Enum.reverse(magnet.web_seeds),
         acceptable_sources: Enum.reverse(magnet.acceptable_sources),
         exact_sources: Enum.reverse(magnet.exact_sources),
-        keywords: Enum.reverse(magnet.keywords),
+        keywords: magnet.keywords |> Enum.reverse() |> Enum.join(" ") |> words!(),
         peers: Enum.reverse(magnet.peers)
     }
+  end
+
+  defp limited!(items, name) do
+    if length(items) > @max_items do
+      raise MagnetError, message: "Too many #{name}, the limit is #{@max_items}"
+    end
+
+    items
   end
 
   defp query!(uri) do
@@ -258,8 +277,8 @@ defmodule Bento.Magnet do
   defp put_param(magnet, "xs", value),
     do: %{magnet | exact_sources: [value | magnet.exact_sources]}
 
-  defp put_param(magnet, "kt", value),
-    do: %{magnet | keywords: Enum.reverse(String.split(value)) ++ magnet.keywords}
+  # Split into words by parse!/1, all values together.
+  defp put_param(magnet, "kt", value), do: %{magnet | keywords: [value | magnet.keywords]}
 
   defp put_param(%{select_only: []} = magnet, "so", value),
     do: %{magnet | select_only: select_only!(value)}
@@ -331,9 +350,42 @@ defmodule Bento.Magnet do
     end
   end
 
+  # Like `String.split/1`, which has no `:parts` option.
+  defp words!(string) do
+    string
+    |> Stream.unfold(&next_word/1)
+    |> Enum.take(@max_items + 1)
+    |> limited!("keywords")
+  end
+
+  # The characters that `String.split/1` splits at: Unicode whitespace,
+  # except for no-break spaces.
+  defguardp is_break(char)
+            when char in 0x09..0x0D or char in [0x20, 0x85, 0x1680] or
+                   char in 0x2000..0x2006 or char in 0x2008..0x200A or
+                   char in [0x2028, 0x2029, 0x205F, 0x3000]
+
+  defp next_word(<<char::utf8, rest::binary>>) when is_break(char), do: next_word(rest)
+  defp next_word(<<>>), do: nil
+
+  defp next_word(string) do
+    size = word_size(string, 0)
+    <<word::binary-size(size), rest::binary>> = string
+    {word, rest}
+  end
+
+  defp word_size(<<char::utf8, _rest::binary>>, size) when is_break(char), do: size
+  defp word_size(<<_byte, rest::binary>>, size), do: word_size(rest, size + 1)
+  defp word_size(<<>>, size), do: size
+
   # BEP-53: comma-separated indices and ranges, like "0,2,4-6".
   defp select_only!(value) do
-    for item <- String.split(value, ","), do: select_item!(item, value)
+    items =
+      value
+      |> String.split(",", parts: @max_items + 1)
+      |> limited!("select-only (so) items")
+
+    for item <- items, do: select_item!(item, value)
   end
 
   defp select_item!(item, value) do
@@ -490,6 +542,7 @@ defmodule Bento.Magnet do
         peer_params(magnet.peers)
       ]
       |> Enum.concat()
+      |> limited!("parameters")
 
     "magnet:?" <> Enum.join(params, "&")
   end
@@ -565,10 +618,10 @@ defmodule Bento.Magnet do
 
   defp keywords_param(keywords) when is_list(keywords) do
     words =
-      Enum.map(proper!(keywords, "keywords"), fn
+      Enum.map(keywords |> proper!("keywords") |> limited!("keywords"), fn
         word when is_binary(word) and word != "" ->
-          # Split like parse/1 does, which also splits at Unicode whitespace.
-          if String.split(word) != [word] do
+          # This is how parse/1 would split it.
+          if next_word(word) != {word, ""} do
             raise MagnetError, message: "keywords must not contain whitespace: #{bound(word)}"
           end
 
@@ -587,7 +640,7 @@ defmodule Bento.Magnet do
   defp select_only_param([]), do: []
 
   defp select_only_param(items) when is_list(items) do
-    items = proper!(items, "select_only")
+    items = items |> proper!("select_only") |> limited!("select-only (so) items")
     # Digits, commas and dashes are query-safe; emitted raw, as BEP-53 shows.
     ["so=" <> Enum.map_join(items, ",", &select_item_string/1)]
   end
@@ -641,8 +694,10 @@ defmodule Bento.Magnet do
   `info_hash_v2`, and hybrid torrents both. The display name, length,
   trackers (`announce-list` falling back to `announce`), and web seeds
   (`url-list`) are carried over when present, as copies - keeping the
-  returned struct does not retain the input binary. In a list or tree of
-  files, BEP-47 padding files and symlinks do not count toward the length.
+  returned struct does not retain the input binary. Of trackers and web
+  seeds, only the first 4,000 each are carried over, since a URI is limited
+  to 10,000 parameters. In a list or tree of files, BEP-47 padding files and
+  symlinks do not count toward the length.
 
       iex> data = Bento.encode!(%{
       ...>   "announce" => "http://tracker.example.com/announce",
@@ -719,6 +774,10 @@ defmodule Bento.Magnet do
   defp copy(nil), do: nil
   defp copy(string), do: :binary.copy(string)
 
+  # Two of these lists and the other parameters are within @max_items, so
+  # the struct stays renderable.
+  defp copies(strings), do: strings |> Enum.take(4_000) |> Enum.map(&copy/1)
+
   defp build_magnet(meta, info) do
     info_bytes = Bento.encode!(info)
     v1? = match?({:ok, _}, OrderedDict.fetch(info, "pieces"))
@@ -731,8 +790,8 @@ defmodule Bento.Magnet do
          info_hash_v2: if(v2?, do: :crypto.hash(:sha256, info_bytes)),
          display_name: copy(display_name(info)),
          length: total_length(info),
-         trackers: Enum.map(trackers(meta), &:binary.copy/1),
-         web_seeds: Enum.map(web_seeds(meta), &:binary.copy/1)
+         trackers: copies(trackers(meta)),
+         web_seeds: copies(web_seeds(meta))
        }}
     else
       invalid_metainfo("missing info.pieces or info.\"meta version\"")
