@@ -8,7 +8,8 @@ defmodule Bento.Metainfo do
 
   You probably want to use `Bento.torrent/1` instead of this module directly.
 
-  Unknown keys are ignored, except nonstandard "name.utf-8" and "path.utf-8", which are decoded.
+  Unknown keys are ignored, except nonstandard "name.utf-8" and
+  "path.utf-8", which are decoded but not checked: they can have any type.
 
   `Bento.torrent/1` and `info/1` check that the info dictionary follows
   BEP-3, except that names can have any encoding, and that symlinks need no
@@ -46,7 +47,8 @@ defmodule Bento.Metainfo do
 
     The `files` include symlinks and padding files (BEP-47), but not the
     `attr` that marks them. A symlink has no content, whatever its `length`,
-    which can be `nil`. The `path` of a padding file can be `[]`.
+    which can be `nil`. The `path` of a padding file can be `[]`. Such files
+    need not be written.
     """
 
     defstruct files: [%{path: [], length: nil, "path.utf-8": nil}],

@@ -13,12 +13,16 @@ defmodule Bento do
       iex> Bento.encode([1, "two", [3]])
       {:ok, "li1e3:twoli3eee"}
 
-  Dictionary keys are always emitted in the canonical byte-wise sorted
-  order required by BEP-3, regardless of whether they are given as
-  strings or atoms:
+  Dictionary keys are emitted in the canonical byte-wise sorted order
+  required by BEP-3, regardless of whether they are given as strings or
+  atoms:
 
       iex> Bento.encode(%{"b" => 1, a: 2})
       {:ok, "d1:ai2e1:bi1ee"}
+
+  The exceptions are `Bento.OrderedDict` and `Bento.Fragment`, which are
+  written as they are to reproduce existing data byte for byte, and your
+  own implementations of `Bento.Encoder`.
   """
   @spec encode(Encoder.bencodable(), Keyword.t()) :: success | failure
         when success: {:ok, String.t() | iodata()},
@@ -112,7 +116,7 @@ defmodule Bento do
       input binary alive when decoded values are stored long-term.
 
     * `:dicts` - `:strict` (default) decodes dictionaries as maps and
-      requires unique, canonically sorted keys, as BEP-3 mandates;
+      requires canonically sorted keys, as BEP-3 mandates, and unique ones;
       `:lenient` skips those checks for non-conforming files;
       `:ordered` decodes dictionaries as `Bento.OrderedDict` structs
       preserving wire order.
@@ -169,6 +173,19 @@ defmodule Bento do
   Only the v1 part of a torrent is decoded. BEP-52 torrents without one
   (v2-only) return an error; use `magnet/1` or
   `Bento.Metainfo.info_hash_v2/1` for those.
+
+  File names and paths are returned as they are in the torrent. They can
+  lead out of the download directory, for example with `..`, or be so long
+  that it takes minutes to join them. So check the `name` and the parts of
+  a `path` before writing files:
+
+      iex> parts = ["name", "..", "..", ".bashrc"]
+      iex> plain? = &(&1 not in ["", ".", ".."] and &1 == Path.basename(&1))
+      iex> IO.iodata_length(parts) <= 1000 and Enum.all?(parts, plain?)
+      false
+
+  Then append them to the download directory with `Path.join/1`.
+  `Path.expand/2` would turn a leading `~` into the home directory.
   """
   @spec torrent(iodata()) :: {:ok, Metainfo.Torrent.t()} | failure
         when failure: {:error, Decoder.decode_err() | String.t()}

@@ -184,12 +184,15 @@ defprotocol Bento.Encoder do
   (encoded as a `Map` by default).
 
   **Unavailable types**: `Float`, `Function`, `PID`, `Port`, `Reference`
-  and `Tuple`. Encoding them raises `Bento.EncodeError`.
+  and `Tuple`, as well as bitstrings that are not binaries, and streams
+  that are functions, like those of `Stream.unfold/2`. Encoding them raises
+  `Bento.EncodeError`.
 
   Dictionary keys must be strings or atoms; they are normalized to
   strings and emitted in the byte-wise sorted order required for
   canonical Bencoding. Two keys that normalize to the same string raise
-  `Bento.EncodeError`.
+  `Bento.EncodeError`. A `Bento.OrderedDict`, however, keeps its own order
+  and can have equal keys.
 
   ## Deriving
 
