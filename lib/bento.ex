@@ -21,7 +21,8 @@ defmodule Bento do
       {:ok, "d1:ai2e1:bi1ee"}
 
   The exceptions are `Bento.OrderedDict` and `Bento.Fragment`, which are
-  written as they are to reproduce existing data byte for byte.
+  written as they are to reproduce existing data byte for byte, and your
+  own implementations of `Bento.Encoder`.
   """
   @spec encode(Encoder.bencodable(), Keyword.t()) :: success | failure
         when success: {:ok, String.t() | iodata()},
@@ -174,16 +175,15 @@ defmodule Bento do
   `Bento.Metainfo.info_hash_v2/1` for those.
 
   File names and paths are returned as they are in the torrent. They can
-  lead out of the download directory, for example with `..`, so check them
-  before writing files. `Path.safe_relative/2` returns `:error` for those:
+  lead out of the download directory, for example with `..`, so check the
+  `name` and each part of a `path` before writing files:
 
-      iex> path = Path.join(["name", "..", "..", ".bashrc"])
-      iex> Path.safe_relative(path, "/downloads")
-      :error
+      iex> safe? = &(&1 not in ["", ".", ".."] and &1 == Path.basename(&1))
+      iex> Enum.all?(["name", "..", "..", ".bashrc"], safe?)
+      false
 
-  If it returns `{:ok, path}`, append that path to the download directory
-  with `Path.join/2`. `Path.expand/2` would turn a leading `~` into the home
-  directory.
+  Then append them to the download directory with `Path.join/1`.
+  `Path.expand/2` would turn a leading `~` into the home directory.
   """
   @spec torrent(iodata()) :: {:ok, Metainfo.Torrent.t()} | failure
         when failure: {:error, Decoder.decode_err() | String.t()}

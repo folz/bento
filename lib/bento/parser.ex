@@ -1,8 +1,10 @@
 defmodule Bento.SyntaxError do
   @moduledoc """
-  Raised when parsing input that isn't valid Bencoding according to BEP-3,
-  or that has a key which cannot be an atom when decoding with
-  `keys: :atoms` or `keys: :atoms!`.
+  Raised when parsing input that isn't valid Bencoding according to BEP-3.
+
+  Duplicate dictionary keys, integers over the digit limit, and keys that
+  cannot be atoms when decoding with `keys: :atoms` or `keys: :atoms!` raise
+  it as well.
 
   The exception carries the byte `position` of the offending input, the
   offending `token` (when one is available), and the original `data`, so

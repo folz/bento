@@ -22,7 +22,7 @@ edge-case behaviors changed, so this is a major release.
   atom keys sorted before all string keys, producing non-canonical
   output. Two keys that normalize to the same string (such as
   `%{:a => 1, "a" => 2}`) now raise `Bento.EncodeError` instead of
-  silently emitting an invalid dictionary with duplicate keys.
+  silently emitting a dictionary with duplicate keys.
 * By default, decoding requires dictionary keys to be sorted, as BEP-3
   mandates, and unique (continuing the behavior introduced on the 1.x
   line after the 1.0 release); the new `dicts: :lenient` option restores

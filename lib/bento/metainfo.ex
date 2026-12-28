@@ -8,7 +8,8 @@ defmodule Bento.Metainfo do
 
   You probably want to use `Bento.torrent/1` instead of this module directly.
 
-  Unknown keys are ignored, except nonstandard "name.utf-8" and "path.utf-8", which are decoded.
+  Unknown keys are ignored, except nonstandard "name.utf-8" and
+  "path.utf-8", which are decoded but not checked.
 
   `Bento.torrent/1` and `info/1` check that the info dictionary follows
   BEP-3, except that names can have any encoding, and that symlinks need no

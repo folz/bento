@@ -74,7 +74,7 @@ defmodule Bento.ParserTest do
     assert_raise SyntaxError, fn -> parse!("d4:fooi4ee") end
     assert_raise SyntaxError, fn -> parse!("d4:foode") end
 
-    # BEP-3: keys must be unique and sorted as raw strings
+    # Keys must be unique, and sorted as raw strings (BEP-3)
     assert_raise SyntaxError, fn -> parse!("d1:b0:1:a0:e") end
     assert_raise SyntaxError, fn -> parse!("d1:a1:x1:a1:ye") end
     assert_raise SyntaxError, fn -> parse!("d1:a0:1:B0:e") end
