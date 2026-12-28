@@ -174,9 +174,9 @@ field.
 **Magnet links:** each parameter in turn, for example every percent escape,
 12,666 peer addresses, and every combination of 3 out of 13 parameters.
 
-**The tests themselves.** To see what the tests notice, 758 small errors were
+**The tests themselves.** To see what the tests notice, 759 small errors were
 planted in Bento's code, one at a time and in all of its modules: a changed
-number, operator or string, or a missing clause. The tests noticed 702 of them.
+number, operator or string, or a missing clause. The tests noticed 703 of them.
 Of the others, 35 had no effect, and 21 only changed the wording of an error
 message.
 
