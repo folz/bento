@@ -3,12 +3,7 @@ Code.require_file("bep3_helper.exs", __DIR__)
 defmodule Bento.SpecModel.BencodingTest do
   @moduledoc """
   Checks the decoder and the encoder against the BEP-3 model in
-  `bep3_helper.exs`. See CONFORMANCE.md for the findings.
-
-  Tests tagged `:spec_deviation` state what the specification or Bento's own
-  documentation requires where Bento currently does something else. They
-  fail, and are excluded by default; run them with
-  `mix test --only spec_deviation`. A fix is done when its tag can go.
+  `bep3_helper.exs`. CONFORMANCE.md describes the method and the results.
 
   `BENTO_MODEL_DEPTH` sets the length up to which every byte string is tried
   (default 5). Each further byte takes about ten times longer.
@@ -28,6 +23,11 @@ defmodule Bento.SpecModel.BencodingTest do
   end
 
   defmodule Derived do
+    @derive Bento.Encoder
+    defstruct z: 1, a: nil, mm: "m"
+  end
+
+  defmodule DerivedWithoutNil do
     @derive {Bento.Encoder, skip_nil: true}
     defstruct z: 1, a: nil, mm: "m"
   end
@@ -208,6 +208,25 @@ defmodule Bento.SpecModel.BencodingTest do
     end
 
     # `:keys` must not matter: it is the raw keys that are ordered.
+    # BEP-52: "strings including dictionary keys are arbitrary byte
+    # sequences". Atoms are not, but have to be valid UTF-8 of up to 255
+    # characters.
+    test "keys that cannot be atoms are errors at their position" do
+      bytes = for byte <- 0..255, do: <<byte>>
+      long = for size <- 254..257, char <- ["a", "é", "𝄞"], do: String.duplicate(char, size)
+
+      for key <- ["", "é", "a" <> <<0xFF>>] ++ bytes ++ long, keys <- [:atoms, :atoms!] do
+        got = Bento.decode(Bep3.encode({:dict, [{key, 1}]}), keys: keys)
+
+        if String.valid?(key) and length(String.to_charlist(key)) <= 255 do
+          assert got == {:ok, %{String.to_atom(key) => 1}}
+        else
+          offset = byte_size("d#{byte_size(key)}:")
+          assert {:error, %Bento.SyntaxError{position: ^offset}} = got
+        end
+      end
+    end
+
     test "keys are ordered as raw strings" do
       short = ["" | for(b <- 0..255, do: <<b>>)]
       edges = [0, ?A, ?a, 0x7F, 0x80, 0xFF]
@@ -261,13 +280,18 @@ defmodule Bento.SpecModel.BencodingTest do
       {{1, 2}, :error},
       {<<1::3>>, :error},
       {[a: 1], :error},
-      {OrderedDict.new([{1, 1}]), :error}
+      {[1 | 2], :error},
+      {["a" | "b"], :error},
+      {OrderedDict.new([{1, 1}]), :error},
+      {OrderedDict.new([:a]), :error},
+      {OrderedDict.new([{"a", 1}, :b]), :error}
     ]
 
     test "emits the one permitted encoding, or a clean error, for every type everywhere" do
       runtime_values = [
         {%Plain{}, {:dict, [{"a", 1}, {"b", "x"}]}},
-        {%Derived{}, {:dict, [{"mm", "m"}, {"z", 1}]}},
+        {%Derived{}, {:dict, [{"a", "null"}, {"mm", "m"}, {"z", 1}]}},
+        {%DerivedWithoutNil{}, {:dict, [{"mm", "m"}, {"z", 1}]}},
         {Stream.take([1, 2, 3], 2), [1, 2]},
         {&is_nil/1, :error},
         {self(), :error},
@@ -302,26 +326,6 @@ defmodule Bento.SpecModel.BencodingTest do
         else
           assert Bento.encode(%{a => 1, b => 2}) == {:ok, Bep3.encode({:dict, [low, high]})}
         end
-      end
-    end
-  end
-
-  describe "deviations" do
-    @tag :spec_deviation
-    test "D7: encode/2 returns an error tuple for malformed lists and dictionaries" do
-      malformed = [[1 | 2], ["a" | "b"], OrderedDict.new([:a]), OrderedDict.new([{"a", 1}, :b])]
-
-      for {wrap, _} <- positions(), value <- malformed do
-        assert {:error, %Bento.EncodeError{}} = Bento.encode(wrap.(value))
-      end
-    end
-
-    # BEP-52: "strings including dictionary keys are arbitrary byte
-    # sequences". Neither key has an atom.
-    @tag :spec_deviation
-    test "D8: decode/2 returns an error tuple for keys that cannot be atoms" do
-      for key <- [<<0xFF>>, String.duplicate("a", 256)], keys <- [:atoms, :atoms!] do
-        assert {:error, _} = Bento.decode(Bep3.encode({:dict, [{key, 1}]}), keys: keys)
       end
     end
   end
@@ -391,7 +395,8 @@ defmodule Bento.SpecModel.BencodingTest do
       {&%{"a" => 0, z: &1}, &{:dict, [{"a", 0}, {"z", &1}]}},
       {&OrderedDict.new([{"k", &1}]), &{:dict, [{"k", &1}]}},
       {&%Plain{b: &1}, &{:dict, [{"a", 1}, {"b", &1}]}},
-      {&%Derived{mm: &1}, &{:dict, [{"mm", &1}, {"z", 1}]}},
+      {&%Derived{mm: &1}, &{:dict, [{"a", "null"}, {"mm", &1}, {"z", 1}]}},
+      {&%DerivedWithoutNil{mm: &1}, &{:dict, [{"mm", &1}, {"z", 1}]}},
       {&Stream.map([&1], fn x -> x end), &[&1]},
       {&[%{"k" => [&1]}], &[{:dict, [{"k", [&1]}]}]}
     ]

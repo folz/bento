@@ -1,8 +1,7 @@
 defmodule Bento.SpecModel.MagnetTest do
   @moduledoc """
   Checks `Bento.Magnet` against BEP-9, BEP-52 and BEP-53, sweeping the
-  grammar of each parameter in turn. See `bencoding_test.exs` for the
-  `:spec_deviation` tag.
+  grammar of each parameter in turn.
   """
 
   use ExUnit.Case, async: true
@@ -24,11 +23,14 @@ defmodule Bento.SpecModel.MagnetTest do
       end
     end
 
-    # RFC 1123, 2.1: a dotted-decimal host is an address, never a name.
-    def numeric?(address), do: address =~ ~r/\A[0-9.]+:/
-
     defp host?("[" <> rest), do: String.ends_with?(rest, "]") and ipv6?(String.trim(rest, "]"))
-    defp host?(host), do: if(host =~ ~r/\A[0-9.]+\z/, do: ipv4?(host), else: name?(host))
+
+    # RFC 1123, 2.1: a dotted-decimal host is an address, never a name. Many
+    # programs read hexadecimal numbers as an address, too.
+    defp host?(host) do
+      number? = &(&1 =~ ~r/\A([0-9]+|0x[0-9a-f]*)\z/i)
+      if host |> String.split(".") |> Enum.all?(number?), do: ipv4?(host), else: name?(host)
+    end
 
     defp ipv4?(host) do
       octets = String.split(host, ".")
@@ -138,13 +140,18 @@ defmodule Bento.SpecModel.MagnetTest do
         assert match?({:ok, _}, check("magnet:?xt=urn:btih:" <> hash)) == length in [32, 40]
       end
 
-      # `=` is left to D1.
       for {length, alphabet} <- [{40, ~r/\A[0-9a-f]\z/i}, {32, ~r/\A[a-z2-7]\z/i}],
           offset <- [0, 15, length - 1],
-          byte <- Enum.to_list(0..255) -- [?=] do
+          byte <- 0..255 do
         hash = put_byte(String.duplicate("a", length), offset, byte)
         valid? = <<byte>> =~ alphabet
         assert match?({:ok, _}, check("magnet:?xt=urn:btih:" <> escape(hash))) == valid?
+      end
+
+      # Base32 can end in "=", but then it is shorter than 20 bytes.
+      for padding <- 1..32 do
+        hash = String.duplicate("a", 32 - padding) <> String.duplicate("=", padding)
+        assert {:error, _} = check("magnet:?xt=urn:btih:" <> hash)
       end
 
       # BEP-52 only defines the sha2-256 multihash: code 0x12, 32 bytes.
@@ -217,11 +224,9 @@ defmodule Bento.SpecModel.MagnetTest do
 
     test "take exactly the peer addresses BEP-9 allows" do
       {valid, invalid} = Enum.split_with(addresses(), &Peer.valid?/1)
-      assert length(valid) == 518
-      for address <- valid, do: assert(peer_accepted?(address))
-
-      # Impossible numeric hosts are left to D9.
-      for address <- invalid, not Peer.numeric?(address), do: refute(peer_accepted?(address))
+      assert {length(valid), length(invalid)} == {2_663, 8_922}
+      assert Enum.reject(valid, &peer_accepted?/1) == []
+      assert Enum.filter(invalid, &peer_accepted?/1) == []
     end
 
     # "raising `Bento.MagnetError` if the struct holds no info-hash or
@@ -233,8 +238,9 @@ defmodule Bento.SpecModel.MagnetTest do
       items = [nil, :a, %{}, [], 0..(@max_integer + 1)] ++ texts ++ numbers ++ ranges
       hashes = %Magnet{info_hash: <<0::160>>, info_hash_v2: <<0::256>>}
 
-      for field <- Map.keys(hashes) -- [:__struct__],
-          value <- items ++ Enum.map(items, &[&1]) ++ Enum.map(items, &[&1, "a"]) do
+      lists = Enum.flat_map(items, &[[&1], [&1, "a"], [&1 | "a"]])
+
+      for field <- Map.keys(hashes) -- [:__struct__], value <- items ++ lists do
         if valid?(field, value) do
           assert Magnet.parse(to_string(struct(hashes, [{field, value}]))) ==
                    {:ok, struct(hashes, [{field, without_blanks(value)}])}
@@ -246,53 +252,28 @@ defmodule Bento.SpecModel.MagnetTest do
       assert_raise Bento.MagnetError, fn -> to_string(%Magnet{}) end
     end
 
+    # `parse/1` splits keywords at whitespace, which Unicode only has below
+    # U+10000.
+    test "are only rendered if their keywords stay whole" do
+      characters = Enum.concat(0..0xD7FF, 0xE000..0xFFFF)
+      keywords = for character <- characters, do: <<?a, character::utf8, ?b>>
+      {whole, split} = Enum.split_with(keywords, &(String.split(&1) == [&1]))
+      magnet = &%Magnet{info_hash: <<0::160>>, keywords: &1}
+
+      for keywords <- Enum.chunk_every(whole, 5_000) do
+        assert keywords |> magnet.() |> to_string() |> Magnet.parse() == {:ok, magnet.(keywords)}
+      end
+
+      for keyword <- split do
+        assert_raise Bento.MagnetError, fn -> to_string(magnet.([keyword])) end
+      end
+    end
+
     test "carry any byte in any text field" do
       for byte <- 0..255, value = <<?a, byte, ?b>> do
         fields = [display_name: value, trackers: [value], web_seeds: [value]]
         magnet = struct(%Magnet{info_hash: <<0::160>>}, fields)
         assert magnet |> to_string() |> Magnet.parse() == {:ok, magnet}
-      end
-    end
-  end
-
-  describe "deviations" do
-    # BEP-9: "the 32 character base32 encoded info-hash".
-    @tag :spec_deviation
-    test "D1: padded base32 does not pass for an info-hash" do
-      for padding <- 1..32 do
-        hash = String.duplicate("a", 32 - padding) <> String.duplicate("=", padding)
-        assert {:error, _} = Magnet.parse("magnet:?xt=urn:btih:" <> hash)
-      end
-    end
-
-    # "rendered URIs always parse back"
-    @tag :spec_deviation
-    test "D6: keywords survive rendering, or are refused" do
-      for codepoint <- Enum.concat(0..0xD7FF, 0xE000..0x10FFFF),
-          keyword = <<?a, codepoint::utf8, ?b>>,
-          String.split(keyword) != [keyword] do
-        magnet = %Magnet{info_hash: <<0::160>>, keywords: [keyword]}
-
-        try do
-          assert Magnet.parse!(to_string(magnet)).keywords == [keyword]
-        rescue
-          Bento.MagnetError -> :refused
-        end
-      end
-    end
-
-    @tag :spec_deviation
-    test "D7: improper lists are refused like other invalid values" do
-      for field <- [:trackers, :web_seeds, :keywords, :select_only, :peers] do
-        magnet = struct(%Magnet{info_hash: <<0::160>>}, [{field, ["h:1" | "h:2"]}])
-        assert_raise Bento.MagnetError, fn -> to_string(magnet) end
-      end
-    end
-
-    @tag :spec_deviation
-    test "D9: numeric hosts are IPv4 addresses" do
-      for address <- addresses(), Peer.numeric?(address), not Peer.valid?(address) do
-        refute peer_accepted?(address)
       end
     end
   end
@@ -316,7 +297,7 @@ defmodule Bento.SpecModel.MagnetTest do
   defp valid?(:length, value), do: value == nil or index?(value)
 
   defp valid?(field, list) do
-    is_list(list) and
+    is_list(list) and not List.improper?(list) and
       Enum.all?(list, fn item ->
         case {field, item} do
           {:select_only, first..last//step} ->
@@ -346,11 +327,12 @@ defmodule Bento.SpecModel.MagnetTest do
   defp peer_accepted?(address), do: match?({:ok, _}, parse("x.pe=" <> escape(address)))
 
   defp addresses do
-    octets = ["", "0", "1", "00", "01", "99", "255", "256", "999", "1000"]
+    octets = ~w(0 1 00 01 99 255 256 999 1000 0x1 0X1 0x 0xg x1) ++ [""]
     group = &Enum.join(List.duplicate("1", &1), ":")
 
     Enum.concat([
       for(host <- strings(~c"a1.-_:", 4), do: host <> ":80"),
+      for(host <- strings(~c"0x1f.", 5), do: host <> ":80"),
       for(host <- strings(~c"0f:.g", 5), do: "[" <> host <> "]:80"),
       for(port <- strings(~c"016-\n", 4), do: "h:" <> port),
       for(port <- [65_535, 65_536, 99_999], do: "h:#{port}"),

@@ -6,8 +6,11 @@ defmodule Bento.SpecModel.MetainfoTest do
   section, BEP-47 and BEP-52.
 
   `torrents/0` combines valid, missing and broken values for every field
-  BEP-3 defines, and `violations/1` names the rules each one breaks. See
-  `bencoding_test.exs` for the `:spec_deviation` tag.
+  BEP-3 defines, and `violations/1` names the rules each one breaks.
+
+  A test tagged `:spec_deviation` states what a specification requires where
+  Bento does something else; see CONFORMANCE.md. It fails, and is excluded by
+  default. Run them with `mix test --only spec_deviation`.
   """
 
   use ExUnit.Case, async: true
@@ -38,17 +41,39 @@ defmodule Bento.SpecModel.MetainfoTest do
     [%{@file_a | "path" => [<<0xE9>>]}]
   ]
 
-  describe "torrent files" do
-    # Bento also has to accept torrents without a tracker (BEP-5) and with
-    # names that are not UTF-8, although BEP-3 allows neither.
-    test "that keep every rule are accepted, with the right contents" do
-      valid =
-        for torrent <- torrents(), violations(torrent) -- [:announce, :text] == [], do: torrent
+  @functions [
+    &Bento.torrent/1,
+    &Bento.magnet/1,
+    &Metainfo.info_hash/1,
+    &Metainfo.info_hash_v2/1
+  ]
 
-      assert length(valid) == 48
+  # Files and directories of a v2 file tree, with their content length.
+  @root <<0::256>>
+  @nodes %{
+    file: {%{"" => %{"length" => 3, "pieces root" => @root}}, 3},
+    empty_file: {%{"" => %{"length" => 0}}, 0},
+    padding: {%{"" => %{"length" => 5, "attr" => "p", "pieces root" => @root}}, 0},
+    symlink: {%{"" => %{"attr" => "l", "symlink path" => ["a"]}}, 0},
+    empty_directory: {%{}, 0}
+  }
+
+  describe "torrent files" do
+    # Bento does not check the tracker, which torrents can do without (BEP-5),
+    # and accepts names that are not UTF-8, although BEP-3 allows neither.
+    test "are accepted if they keep every rule, and only then" do
+      {valid, invalid} =
+        Enum.split_with(torrents(), &(violations(&1) -- [:announce, :text] == []))
+
+      assert {length(valid), length(invalid)} == {48, 27_968}
+      assert Enum.find(invalid, &match?({:ok, _}, torrent(&1))) == nil
+
+      # Each rule is the only one that some torrents break.
+      alone = for torrent <- invalid, [rule] <- [violations(torrent)], uniq: true, do: rule
+      assert length(alone) == 12
 
       for %{"info" => info} = torrent <- valid do
-        assert {:ok, decoded} = torrent |> Bento.encode!() |> Bento.torrent()
+        assert {:ok, decoded} = torrent(torrent)
         assert decoded.announce == torrent["announce"]
         assert decoded.info.name == info["name"]
         assert decoded.info."piece length" == info["piece length"]
@@ -62,6 +87,41 @@ defmodule Bento.SpecModel.MetainfoTest do
             assert Enum.map(decoded.info.files, &{&1.length, &1.path}) ==
                      Enum.map(files, &{&1["length"], &1["path"]})
         end
+      end
+    end
+
+    # BEP-12 gives a present "announce-list" precedence over "announce", so
+    # its absence matters.
+    test "have nil for fields that are absent" do
+      fields = [
+        {"announce", "a", "a"},
+        {"announce-list", [["a"]], [["a"]]},
+        {"comment", "a", "a"},
+        {"created by", "a", "a"},
+        {"creation date", 0, ~U[1970-01-01 00:00:00Z]},
+        {"encoding", "a", "a"}
+      ]
+
+      assert {:ok, minimal} = torrent(%{"info" => v1_info()})
+
+      for {key, value, decoded} <- fields, field = String.to_existing_atom(key) do
+        assert {:ok, torrent} = torrent(%{"info" => v1_info(), key => value})
+        assert Map.fetch!(torrent, field) == decoded
+        assert Map.fetch!(minimal, field) == nil
+      end
+    end
+
+    # BEP-52, "meta version": "Implementations must check this field first
+    # and indicate that a torrent is of a newer version than they can handle
+    # before performing other validations".
+    test "of a newer meta version are refused as such" do
+      newer = %{v2_info() | "meta version" => 3}
+
+      for info <- [newer, Map.merge(v1_info(), newer), %{"meta version" => 3}],
+          function <- @functions do
+        assert {:error, error} = %{"info" => info} |> Bento.encode!() |> function.()
+        message = if is_binary(error), do: error, else: Exception.message(error)
+        assert message =~ "version 3"
       end
     end
 
@@ -118,16 +178,9 @@ defmodule Bento.SpecModel.MetainfoTest do
       containers = [[], %{}] ++ contain(leaves)
       values = leaves ++ containers ++ contain(containers)
 
-      functions = [
-        &Bento.torrent/1,
-        &Bento.magnet/1,
-        &Metainfo.info_hash/1,
-        &Metainfo.info_hash_v2/1
-      ]
-
       for torrent <- torrents, value <- values, changed <- replacements(torrent, value) do
         raw = Bento.encode!(changed)
-        for function <- functions, do: assert(elem(function.(raw), 0) in [:ok, :error])
+        for function <- @functions, do: assert(elem(function.(raw), 0) in [:ok, :error])
 
         with {:ok, magnet} <- Bento.magnet(raw) do
           assert magnet |> to_string() |> Bento.Magnet.parse() == {:ok, magnet}
@@ -135,91 +188,32 @@ defmodule Bento.SpecModel.MetainfoTest do
       end
     end
 
+    # BEP-47: "The length of a symlink is always zero ... clients
+    # implementing with this BEP should not require their presence".
+    test "with symlinks have the length of their other files" do
+      symlink = %{"attr" => "l", "path" => ["b"], "symlink path" => ["a"]}
+      torrent = %{"info" => %{v1_info() | "files" => [@file_a, symlink]}}
+      assert Bento.magnet!(Bento.encode!(torrent)).length == 1
+      assert {:ok, %{info: %{files: [%{length: 1}, %{length: nil}]}}} = torrent(torrent)
+    end
+
     test "with a v2 file tree have the length of their files" do
-      trees = file_trees(2, [:file, :empty_file, :padding, :empty_directory])
-      assert length(trees) == 120
+      trees = file_trees(2, [:file, :empty_file, :padding, :symlink, :empty_directory])
+      assert length(trees) == 210
       for {tree, length} <- trees, do: assert(magnet_length(tree) == length)
+
+      # BEP-52: "it must not contain a zero-length key with a dictionary
+      # containing a length key", and a file has no siblings.
+      {file, _length} = @nodes.file
+      assert magnet_length(file) == nil
+      assert magnet_length(%{"a" => Map.put(file, "b", file)}) == nil
     end
   end
 
   describe "deviations" do
-    for rule <- [
-          :name,
-          :piece_length,
-          :pieces,
-          :pieces_multiple_of_20,
-          :piece_count,
-          :length_xor_files,
-          :length,
-          :files,
-          :file_length,
-          :file_path,
-          :file_path_not_empty
-        ] do
-      @tag :spec_deviation
-      test "D2: torrent/1 rejects files whose only fault is #{rule}" do
-        faulty = for torrent <- torrents(), violations(torrent) == [unquote(rule)], do: torrent
-        assert faulty != []
-
-        accepted = Enum.find(faulty, &match?({:ok, _}, Bento.torrent(Bento.encode!(&1))))
-        assert accepted == nil
-      end
-    end
-
     @tag :spec_deviation
-    test "D3: torrent/1 reads v2-only torrents" do
-      assert {:ok, torrent} = %{"info" => v2_info()} |> Bento.encode!() |> Bento.torrent()
-      assert torrent.info.name == "x"
-    end
-
-    # BEP-52, "meta version": "Implementations must check this field first
-    # and indicate that a torrent is of a newer version than they can handle
-    # before performing other validations".
-    @tag :spec_deviation
-    test "D4: torrents of a newer meta version are refused as such" do
-      newer = %{v2_info() | "meta version" => 3}
-      hybrid = Map.merge(v1_info(), newer)
-
-      for info <- [newer, hybrid],
-          function <- [&Bento.torrent/1, &Bento.magnet/1, &Metainfo.info_hash_v2/1] do
-        assert {:error, error} = %{"info" => info} |> Bento.encode!() |> function.()
-        message = if is_binary(error), do: error, else: Exception.message(error)
-        assert message =~ "version 3"
-      end
-    end
-
-    # BEP-47: "The length of a symlink is always zero ... clients
-    # implementing with this BEP should not require their presence".
-    @tag :spec_deviation
-    test "D5: symlinks without a length do not lose a torrent's length" do
-      symlink = %{"attr" => "l", "path" => ["b"], "symlink path" => ["a"]}
-      info = %{v1_info() | "files" => [@file_a, symlink]}
-      assert Bento.magnet!(Bento.encode!(%{"info" => info})).length == 1
-
-      for {tree, length} <- file_trees(2, [:file, :symlink, :empty_directory]) do
-        assert magnet_length(tree) == length
-      end
-    end
-
-    # BEP-52: "it must not contain a zero-length key with a dictionary
-    # containing a length key", and a file has no siblings.
-    @tag :spec_deviation
-    test "D5: file trees BEP-52 rules out get no length" do
-      file = %{"" => %{"length" => 3, "pieces root" => <<0::256>>}}
-      assert magnet_length(file) == nil
-      assert magnet_length(%{"a" => Map.put(file, "b", file)}) == nil
-    end
-
-    # BEP-12 gives a present "announce-list" precedence over "announce", so
-    # its absence matters.
-    @tag :spec_deviation
-    test "D10: absent fields can be told from present ones" do
-      torrent = %{"info" => v1_info()}
-      decode = &(&1 |> Bento.encode!() |> Bento.torrent!())
-
-      for {key, value} <- [{"announce-list", [[]]}, {"creation date", 0}] do
-        assert decode.(torrent) != decode.(Map.put(torrent, key, value))
-      end
+    test "torrent/1 reads v2-only torrents" do
+      assert {:ok, %{info: %{name: "x"}}} = torrent(%{"info" => v2_info()})
     end
   end
 
@@ -245,6 +239,8 @@ defmodule Bento.SpecModel.MetainfoTest do
         info <- [:absent, 1, "x", [] | infos],
         do: present(%{"announce" => announce, "info" => info})
   end
+
+  defp torrent(term), do: term |> Bento.encode!() |> Bento.torrent()
 
   defp present(fields), do: Map.reject(fields, fn {_key, value} -> value == :absent end)
 
@@ -357,15 +353,6 @@ defmodule Bento.SpecModel.MetainfoTest do
   end
 
   ## BEP-52's file trees
-
-  @root <<0::256>>
-  @nodes %{
-    file: {%{"" => %{"length" => 3, "pieces root" => @root}}, 3},
-    empty_file: {%{"" => %{"length" => 0}}, 0},
-    padding: {%{"" => %{"length" => 5, "attr" => "p", "pieces root" => @root}}, 0},
-    symlink: {%{"" => %{"attr" => "l", "symlink path" => ["a"]}}, 0},
-    empty_directory: {%{}, 0}
-  }
 
   # Trees of up to `depth` levels and their content lengths: every directory
   # holds any node, alone or next to any of the simplest nodes.
