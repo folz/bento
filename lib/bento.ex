@@ -13,12 +13,15 @@ defmodule Bento do
       iex> Bento.encode([1, "two", [3]])
       {:ok, "li1e3:twoli3eee"}
 
-  Dictionary keys are always emitted in the canonical byte-wise sorted
-  order required by BEP-3, regardless of whether they are given as
-  strings or atoms:
+  Dictionary keys are emitted in the canonical byte-wise sorted order
+  required by BEP-3, regardless of whether they are given as strings or
+  atoms:
 
       iex> Bento.encode(%{"b" => 1, a: 2})
       {:ok, "d1:ai2e1:bi1ee"}
+
+  The exceptions are `Bento.OrderedDict` and `Bento.Fragment`, which are
+  written as they are to reproduce existing data byte for byte.
   """
   @spec encode(Encoder.bencodable(), Keyword.t()) :: success | failure
         when success: {:ok, String.t() | iodata()},

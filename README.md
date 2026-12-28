@@ -1,4 +1,4 @@
-# Bento [![ci](https://img.shields.io/github/actions/workflow/status/folz/bento/build-test.yml?label=CI&logo=github&style=flat-square)](https://github.com/folz/bento/actions/workflows/build-test.yml？style=flat-square) [![hex.pm](https://img.shields.io/hexpm/v/bento.svg?label=Hex&style=flat-square)](https://hex.pm/packages/bento)
+# Bento [![ci](https://img.shields.io/github/actions/workflow/status/folz/bento/build-test.yml?label=CI&logo=github&style=flat-square)](https://github.com/folz/bento/actions/workflows/build-test.yml) [![hex.pm](https://img.shields.io/hexpm/v/bento.svg?label=Hex&style=flat-square)](https://hex.pm/packages/bento)
 
 Bento is a [Bencoding](https://en.wikipedia.org/wiki/Bencode) library for Elixir focusing on incredibly fast **speed** without sacrificing **simplicity**, **completeness**, or **correctness**.
 
@@ -11,7 +11,7 @@ The parser is a single tail-recursive state machine over the input binary, using
 
 Bento rejects all malformed input - including duplicate dictionary keys, and keys that are not in the order that BEP-3 requires - with errors that report the **byte position** and the offending byte - never a multi-megabyte error message. This guarantees you're working with a well-formed bencoded file.
 
-Encoding always produces **canonical** Bencoding: dictionary keys are normalized to strings, emitted in byte-wise sorted order, and key collisions (like `%{:a => 1, "a" => 2}`) are rejected rather than silently emitting an invalid dictionary - so hashes computed over Bento's output (like torrent info-hashes) are correct.
+Encoding produces **canonical** Bencoding: dictionary keys are normalized to strings, emitted in byte-wise sorted order, and key collisions (like `%{:a => 1, "a" => 2}`) are rejected rather than silently emitting an invalid dictionary - so hashes computed over Bento's output (like torrent info-hashes) are correct. The exceptions are `Bento.OrderedDict` and `Bento.Fragment`, which are written as they are to reproduce existing data byte for byte.
 
 ## Documentation
 
