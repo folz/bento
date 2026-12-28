@@ -42,8 +42,9 @@ defmodule Bento.SpecModel.Bep3 do
   def start, do: {:value, []}
 
   @doc """
-  Consumes one byte. Returns the next configuration, or `{:dead, rule}`
-  when no bencoded value can continue this way.
+  Consumes one byte. Returns the next configuration, or `{:dead, rule}` if
+  the byte breaks a rule. That is the first byte that no valid input can have
+  there, except that the order of keys is only checked once a key is complete.
 
   `order` is `:sorted` to require BEP-3's key order, `:any` to ignore it.
   """

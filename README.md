@@ -166,7 +166,7 @@ iex> Bento.Magnet.parse!("magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c13
 Beyond unit tests, Bento is tested against:
 
 - A **conformance suite** of accept/reject vectors in `test/bencode_test_suite/`, covering the BEP-3 grammar and its edge cases (leading zeros, unterminated values, length overruns, non-string keys, duplicate and unsorted keys, and so on).
-- A **model of the specifications** in `test/spec_model/`. It covers every state of the parser, every input of up to 5 bytes, and each rule for torrent files and magnet links. The [conformance report](https://github.com/folz/bento/blob/master/CONFORMANCE.md) lists the remaining differences.
+- A **model of the specifications** in `test/spec_model/`. The decoder has to agree with it in every state that the grammar can be in, and on 300,000 short inputs. Torrent files and magnet links are checked rule by rule. The [conformance report](https://github.com/folz/bento/blob/master/CONFORMANCE.md) lists the remaining differences.
 - **Property-based tests**: encode/decode round-trips over arbitrary (including non-UTF-8) data, canonical-encoding invariants, and fuzzing via random mutation and truncation of valid input - decoding must always return a positioned error and never crash.
 
 ```shell

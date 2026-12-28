@@ -1,20 +1,19 @@
 # Conformance to the BitTorrent specifications
 
-This report compares Bento with the specifications it implements: BEP-3 for
-bencoding and torrent files, BEP-9 and BEP-53 for magnet links, and the parts of
-BEP-12, BEP-19, BEP-47 and BEP-52 that it reads. The tests in `test/spec_model/`
-do the comparing, against a model of BEP-3's grammar and of the rules the other
-BEPs set.
+This report compares Bento 2.0.0 with the specifications it implements: BEP-3
+for bencoding and torrent files, BEP-9 and BEP-53 for magnet links, and the parts
+of BEP-12, BEP-19, BEP-47 and BEP-52 that it reads. The tests in
+`test/spec_model/` do the comparing, against a model of BEP-3's grammar and of
+the rules for torrent files and magnet links.
 
 **Bencoding conforms.** By default, the decoder accepts exactly what BEP-3
-allows, returns the right value, and reports where invalid input stops being
-valid. The one exception is a documented limit of 1,024 digits for integers. The
-encoder only emits what BEP-3 allows, unless it is given an `OrderedDict` or a
+allows, returns the right value, and reports where invalid input goes wrong. The
+one exception is a documented limit of 1,024 digits for integers. The encoder
+only emits what BEP-3 allows, unless it is given an `OrderedDict` or a
 `Fragment`.
 
-**Torrent files and magnet links conform** as well, apart from the deliberate
-differences below. Info-hashes are right, even for files with unsorted or
-repeated keys.
+**Torrent files and magnet links conform** as well, apart from the differences
+below. Info-hashes are right, even for files with unsorted or repeated keys.
 
 **One deviation is open:** `Bento.torrent/1` does not read v2 torrents.
 
@@ -36,11 +35,14 @@ BEP-52 also requires the following, which no function checks:
   Clients that join both swarms with the hashes from `magnet/1` "must validate
   that the content (file names, order, piece alignment) is identical" themselves.
 
-**Web seeds and file attributes.** `url-list` (BEP-19) and the `attr` of files
-(BEP-47) are ignored like unknown keys. So padding files look like content, and
+**Web seeds and file attributes.** The result has neither the `url-list` (BEP-19)
+nor the `attr` of files (BEP-47). So padding files look like content, and
 symlinks like other files. `magnet/1` considers both keys.
 
 ## Deliberate differences
+
+Each of these has a test in `test/spec_model/` or `test/bento/`, so that it does
+not change by accident.
 
 **Integers have at most 1,024 digits.** BEP-3 says "Integers have no size
 limitation." The limit protects against slow conversions, and libtorrent already
@@ -52,20 +54,33 @@ no input is that long.)
 and numbers of up to 20 digits. No BEP sets a limit. This one keeps short items
 from taking up many times the size of the link in memory.
 
-**Magnet links with a foreign topic are rejected,** even if they have a
-BitTorrent topic as well: `xt=urn:sha1:...&xt=urn:btih:...`. BEP-9 does not
-mention this case, and libtorrent accepts such links.
+**`magnet/1` leaves out what does not fit into a link:** all but the first 4,000
+trackers and the first 4,000 web seeds, and lengths of more than 20 digits.
+
+**One invalid parameter makes a magnet link invalid.** `Magnet.parse/1` refuses
+links
+
+* with a malformed escape, length, file selection or peer address,
+* with more than one `dn`, `xl`, `so` or info-hash of the same version,
+* with a topic of another network, even next to a BitTorrent one:
+  `xt=urn:sha1:...&xt=urn:btih:...`.
+
+BEP-9 does not mention these cases, but says that "`xt` is the only mandatory
+parameter". So a client could ignore what it cannot use, and libtorrent does.
 
 **`magnet/1` falls back to `announce`** if `announce-list` is present but has no
 usable URL. BEP-12 says that "the client will ignore the "announce" key" then.
 libtorrent falls back as well.
 
-**`torrent/1` accepts some torrents that BEP-3 does not allow:**
+**`torrent/1` accepts some torrents that break a rule:**
 
-* those without `announce`, since trackerless torrents (BEP-5) have none,
-* names and paths that are not UTF-8. Such torrents exist, which is what the
-  `name.utf-8` key is for, and libtorrent accepts them,
-* symlinks without `length` and padding files without `path` (BEP-47).
+* those without `announce` (BEP-3), since trackerless torrents (BEP-5) have none,
+* names and paths that are not UTF-8 (BEP-3). Such torrents exist, which is what
+  the `name.utf-8` key is for, and libtorrent accepts them,
+* paths with `..` (BEP-47). All names and paths are returned as they are. The
+  documentation of `torrent/1` shows how to check them before writing files,
+* symlinks without `length` and padding files without `path`. BEP-3 requires
+  these keys, but BEP-47 asks clients not to.
 
 ## Where BEP-3 leaves room
 
@@ -96,6 +111,14 @@ The bencoded example in BEP-52 is itself invalid: it has `5:length` for
 * `magnet/1`, `Metainfo.info_hash/1` and `Metainfo.info_hash_v2/1` only check
   whether the info dictionary has `pieces` or a `meta version`. The first two
   return a hash for `d4:infod6:pieces1:xee`, although `torrent/1` refuses it.
+* To get an info-hash, clients "must not perform a decode-encode roundtrip on
+  invalid data" (BEP-3). Bento does, but in a way that keeps every byte. The
+  tests compare the hashes with those of the original bytes.
+* BEP-52 wants a newer `meta version` to be reported "before performing other
+  validations". If the keys are not sorted, `torrent/1` reports that instead.
+* `magnet/1` does not count padding files and symlinks towards the length, not
+  even in v2 file trees, where no BEP defines `attr`. libtorrent refuses v2
+  torrents with padding files there.
 * Magnet parameters have to be in lower case: a link with `XT=` instead of `xt=`
   has no topic for Bento. BEP-9 does not say anything about case, and libtorrent
   accepts both.
@@ -114,36 +137,44 @@ valid encodings. A test checks that they agree on the 20,979 encodings of up to
 
 **The decoder**, in each of the modes `:strict`, `:lenient` and `:ordered`:
 
-* *Every state.* There are infinitely many inputs, but what may follow at any
-  point only depends on what is being read, on the two innermost containers,
-  and on whether there are more around them. That makes 255 states. The tests
-  bring the decoder into each of them and try all 256 bytes. After each byte
-  they try several continuations, chosen so that a decoder in the wrong state
-  gets at least one of them wrong. Another test proves that they are sufficient.
-  The order of keys is tested separately, with all pairs of keys of up to one
-  byte and a selection of longer ones.
+* *Every state of the model.* There are infinitely many inputs, but what BEP-3
+  allows next only depends on what is being read, on the two innermost
+  containers, and on whether there are more around them. That makes 255 states.
+  The tests bring the decoder into each of them and try all 256 bytes. After
+  each byte they try several continuations, chosen so that a decoder in the
+  wrong state gets at least one of them wrong. Another test proves that they are
+  sufficient. The order of keys is tested separately, with all pairs of keys of
+  up to one byte and a selection of longer ones.
 * *Every short input.* All strings of up to 5 bytes, and up to 8 for this
   report. The last byte takes all 256 values. The bytes before it take 11, as
   the grammar treats every other byte like one of those. Strings are not
   extended once they are invalid, because the decoder has to report that byte.
+* *Every way to nest* up to 10 lists and dictionaries, and some with 1,000.
 * *The inside.* On request, a test traces the private functions of the parser,
   and compares its position, stack and values with the model after every byte.
 
 **The encoder:** each supported and unsupported type, in each position it can
 have in a container.
 
-**Torrent files:** 28,016 torrents that combine valid, missing and broken values
-of every field that BEP-3 defines. `torrent/1` has to accept 48 of them, and no
+**Torrent files:** 33,616 torrents that combine valid, missing and broken values
+of every field that BEP-3 defines. `torrent/1` has to accept 96 of them, and no
 others. Also file trees up to two levels deep, and arbitrary values in each
 field.
 
 **Magnet links:** each parameter in turn, for example every percent escape,
-11,342 peer addresses, and every combination of 3 out of 13 parameters.
+12,666 peer addresses, and every combination of 3 out of 13 parameters.
+
+**The tests themselves.** To see what Bento's tests notice, 682 small errors were
+planted in its code, one at a time: a changed number, operator or string, or a
+missing clause. The tests noticed 636 of them. Of the others, 29 had no effect,
+and 17 only changed the wording of an error message.
 
 **Not covered:**
 
-* The 255 states are those of the model. If the decoder did something different
-  only at a depth of, say, 1,000 containers, these tests would not notice.
+* The 255 states are those of the model, and the tests bring the decoder into
+  each of them in one way. If it did something different after another input that
+  leads to the same state, for example in the 2,000th entry of a list, they
+  would not notice.
 * BEP-52's hash trees. Neither Bento nor these tests verify them.
 * Other implementations. They were compared by hand, not in the tests.
 

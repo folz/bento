@@ -7,7 +7,8 @@ defmodule Bento.SpecModel.LockstepTest do
   Every local call `Bento.Parser` makes is traced. After each byte the
   parser's position, stack and accumulated values must be the model's.
   `bencoding_test.exs` establishes the same from the outside; this shows
-  that nothing is going on inside that the model does not account for.
+  that nothing is going on inside that the model does not account for. It
+  does not look at the result, so it needs the other tests as well.
 
   It depends on the parser's internals: `position/2` has to be rewritten
   along with them. Hence it only runs on request, with
@@ -83,18 +84,31 @@ defmodule Bento.SpecModel.LockstepTest do
   defp follow(input, mode, order) do
     configs = configs(input, order)
 
-    for {function, [_rest, ^input, _skip, _stack, _decode | _] = args} <- calls(input, mode),
-        function not in @between_bytes do
-      {offset, control, stack} = position(function, args)
-      assert offset < tuple_size(configs), "#{function} read past the end of #{inspect(input)}"
-      config = elem(configs, offset)
+    visits =
+      for {function, [_rest, ^input, _skip, _stack, _decode | _] = args} <- calls(input, mode),
+          function not in @between_bytes do
+        {offset, control, stack} = position(function, args)
+        assert offset < tuple_size(configs), "#{function} read past the end of #{inspect(input)}"
+        config = elem(configs, offset)
 
-      assert {function, input, control, stack} ==
-               {function, input, control(config, mode), stack(config, mode)}
+        assert {function, input, control, stack} ==
+                 {function, input, control(config, mode), stack(config, mode)}
 
-      {function, phase(elem(config, 0))}
-    end
+        {offset, function, phase(elem(config, 0))}
+      end
+
+    # Only the content of strings is read in one go. Functions may hand over
+    # to another one without reading anything.
+    read = for {config, offset} <- with_index(configs), not in_string?(config), do: offset
+    assert {input, visits |> Enum.map(&elem(&1, 0)) |> Enum.dedup()} == {input, read}
+
+    for {_offset, function, phase} <- visits, do: {function, phase}
   end
+
+  defp with_index(configs), do: configs |> Tuple.to_list() |> Enum.with_index()
+
+  defp in_string?({{:str, _, read}, _}), do: read != ""
+  defp in_string?(_config), do: false
 
   defp configs(input, order) do
     input

@@ -5,8 +5,9 @@ defmodule Bento.SpecModel.BencodingTest do
   Checks the decoder and the encoder against the BEP-3 model in
   `bep3_helper.exs`. CONFORMANCE.md describes the method and the results.
 
-  `BENTO_MODEL_DEPTH` sets the length up to which every byte string is tried
-  (default 5). Each further byte takes about ten times longer.
+  `BENTO_MODEL_DEPTH` sets the length up to which every string is tried
+  (default 5). The last byte takes all 256 values, the ones before it those of
+  `Bep3.representatives/0`. Each further byte takes about ten times longer.
   """
 
   use ExUnit.Case, async: true
@@ -63,8 +64,10 @@ defmodule Bento.SpecModel.BencodingTest do
     end
 
     # This is what makes the "in every state" tests below complete: a parser
-    # that is in any state but the right one answers some probe differently.
-    test "has probes that tell any two of its states apart" do
+    # in a state that allows other bytes than the right one answers some probe
+    # differently. States that allow the same bytes differ in the values read
+    # so far, and the tests compare those as well.
+    test "has probes that tell its states apart" do
       states = for {_, config} <- Bep3.states(@representatives, :any), do: config
 
       confused =
@@ -86,6 +89,7 @@ defmodule Bento.SpecModel.BencodingTest do
       @tag timeout: :infinity
       test "agrees with the model on every string of up to #{@depth} bytes (#{mode})" do
         mode = unquote(mode)
+        assert mismatch("", Bep3.run("", order(mode)), mode) == nil
 
         mismatches =
           [{"", Bep3.start()}]
@@ -125,6 +129,23 @@ defmodule Bento.SpecModel.BencodingTest do
           options = [dicts: mode, strings: strings, keys: &{:key, &1}]
           assert Bento.decode(word, options) == {:ok, Bep3.term(value, mode, &{:key, &1})}
         end
+      end
+    end
+
+    # The states above are at most four containers deep. These are all nestings
+    # of up to 10, and some of 1,000.
+    test "agrees with the model on nested containers" do
+      short = Enum.flat_map(1..10, &nestings/1)
+      long = for kinds <- [[:list], [:dict], [:list, :dict]], do: repeat(kinds, 1_000)
+
+      for nesting <- short ++ long,
+          value = nest(nesting),
+          input = Bep3.encode(value),
+          cut = binary_part(input, 0, byte_size(input) - 1),
+          mode <- @modes do
+        assert mismatch(input, {:accept, value}, mode) == nil
+        assert mismatch(cut, :incomplete, mode) == nil
+        assert mismatch(input <> "e", {:reject, byte_size(input), :trailing_data}, mode) == nil
       end
     end
 
@@ -380,6 +401,24 @@ defmodule Bento.SpecModel.BencodingTest do
     |> Stream.chunk_every(16)
     |> Task.async_stream(&Enum.flat_map(&1, fun), ordered: false, timeout: :infinity)
     |> Enum.flat_map(fn {:ok, results} -> results end)
+  end
+
+  ## Nested containers
+
+  # Every way to nest this many lists and dictionaries.
+  defp nestings(0), do: [[]]
+
+  defp nestings(depth),
+    do: for(rest <- nestings(depth - 1), kind <- [:list, :dict], do: [kind | rest])
+
+  defp repeat(kinds, depth), do: kinds |> Stream.cycle() |> Enum.take(depth)
+
+  # Each container has other values before and after the nested one.
+  defp nest(kinds) do
+    Enum.reduce(kinds, "x", fn
+      :list, value -> [0, value, 1]
+      :dict, value -> {:dict, [{"a", 0}, {"b", value}, {"c", 1}]}
+    end)
   end
 
   ## Encoder helpers

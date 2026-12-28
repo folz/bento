@@ -2,6 +2,10 @@ defmodule Bento.SpecModel.MagnetTest do
   @moduledoc """
   Checks `Bento.Magnet` against BEP-9, BEP-52 and BEP-53, sweeping the
   grammar of each parameter in turn.
+
+  Where Bento differs from the specifications on purpose, a test under
+  "deliberate differences" says so. If one of those fails, CONFORMANCE.md needs
+  a change as well.
   """
 
   use ExUnit.Case, async: true
@@ -23,7 +27,8 @@ defmodule Bento.SpecModel.MagnetTest do
       end
     end
 
-    defp host?("[" <> rest), do: String.ends_with?(rest, "]") and ipv6?(String.trim(rest, "]"))
+    defp host?("[" <> rest),
+      do: String.ends_with?(rest, "]") and ipv6?(binary_part(rest, 0, byte_size(rest) - 1))
 
     # RFC 1123, 2.1: a dotted-decimal host is an address, never a name. Many
     # programs read hexadecimal numbers as an address, too.
@@ -112,6 +117,39 @@ defmodule Bento.SpecModel.MagnetTest do
       end
     end
 
+    # Schemes are case-insensitive (RFC 3986, 3.1), and so is the start of a
+    # URN (RFC 8141, 3.1).
+    test "start with the magnet scheme and have a BitTorrent topic" do
+      topic = String.duplicate("ab", 20)
+
+      for scheme <- ["magnet:?", "MAGNET:?", "mAgNeT:?"],
+          urn <- ["urn:btih:", "URN:BTIH:", "uRn:BtIh:"] do
+        assert {:ok, %{info_hash: <<0xAB, _::binary>>}} = check(scheme <> "xt=" <> urn <> topic)
+      end
+
+      for start <- ["", "?", "magnet", "magnet:", "magnet?", "magnet:/?", "magnex:?", "xmagnet:?"] do
+        assert check(start <> @btih) == :error
+      end
+
+      for urn <- ["", "urn:", "btih:", "urn:btih", "urn:btih::", "urn:btix:", "urn:btmh:"] do
+        assert check("magnet:?xt=" <> urn <> topic) == :error
+      end
+    end
+
+    test "may have whitespace around them" do
+      uri = "magnet:?#{@btih}&dn=a"
+      for space <- [" ", "\t", "\r\n"], do: assert(check(space <> uri <> space) == check(uri))
+    end
+
+    # BEP-9 does not say anything about case.
+    test "have the names of their parameters in lower case" do
+      assert check("magnet:?" <> String.replace(@btih, "xt", "XT")) == :error
+
+      for parameter <- ~w(DN=a XL=1 TR=a WS=a AS=a XS=a KT=a SO=1 X.PE=h:1) do
+        assert parse(parameter) == check("magnet:?" <> @btih)
+      end
+    end
+
     test "put every parameter in its field, in order" do
       uri =
         "magnet:?#{@btih}&#{@btmh}&dn=a&xl=1&tr=b&tr=c&tr.1=d&ws=e&ws=f&as=g&as=h" <>
@@ -151,7 +189,7 @@ defmodule Bento.SpecModel.MagnetTest do
       # Base32 can end in "=", but then it is shorter than 20 bytes.
       for padding <- 1..32 do
         hash = String.duplicate("a", 32 - padding) <> String.duplicate("=", padding)
-        assert {:error, _} = check("magnet:?xt=urn:btih:" <> hash)
+        assert check("magnet:?xt=urn:btih:" <> hash) == :error
       end
 
       # BEP-52 only defines the sha2-256 multihash: code 0x12, 32 bytes.
@@ -177,16 +215,8 @@ defmodule Bento.SpecModel.MagnetTest do
 
     test "decode every percent-escape, and only those" do
       for a <- 0..255, b <- 0..255, a not in ~c"&#", b not in ~c"&#" do
-        expected =
-          case Base.decode16(<<a, b>>, case: :mixed) do
-            {:ok, byte} -> byte
-            :error -> nil
-          end
-
-        case parse("dn=" <> <<?%, a, b>>) do
-          {:ok, magnet} -> assert magnet.display_name == expected
-          {:error, _} -> assert expected == nil
-        end
+        assert field("dn=" <> <<?%, a, b>>, :display_name) ==
+                 Base.decode16(<<a, b>>, case: :mixed)
       end
     end
 
@@ -209,22 +239,25 @@ defmodule Bento.SpecModel.MagnetTest do
       end
     end
 
+    test "have a length in decimal digits" do
+      for value <- strings(~c"019-+ x", 4), value != "" do
+        expected = if value =~ ~r/\A[0-9]+\z/, do: {:ok, String.to_integer(value)}, else: :error
+        assert field("xl=" <> value, :length) == expected
+      end
+    end
+
     # BEP-53: indices and inclusive ranges, separated by commas.
     test "select files by the BEP-53 grammar" do
       for value <- strings(~c"019,- x", 5), value != "" do
         items = value |> String.split(",") |> Enum.map(&select_item/1)
-        expected = if nil in items, do: nil, else: items
-
-        case parse("so=" <> value) do
-          {:ok, magnet} -> assert magnet.select_only == expected
-          {:error, _} -> assert expected == nil
-        end
+        expected = if :error in items, do: :error, else: {:ok, items}
+        assert field("so=" <> value, :select_only) == expected
       end
     end
 
     test "take exactly the peer addresses BEP-9 allows" do
       {valid, invalid} = Enum.split_with(addresses(), &Peer.valid?/1)
-      assert {length(valid), length(invalid)} == {2_663, 8_922}
+      assert {length(valid), length(invalid)} == {2_644, 10_022}
       assert Enum.reject(valid, &peer_accepted?/1) == []
       assert Enum.filter(invalid, &peer_accepted?/1) == []
     end
@@ -278,15 +311,48 @@ defmodule Bento.SpecModel.MagnetTest do
     end
   end
 
+  # The limits of 10,000 parameters, keywords and select-only items are tested
+  # in test/bento/magnet_test.exs.
+  describe "deliberate differences:" do
+    # BEP-9: "xt is the only mandatory parameter", so a client could ignore any
+    # other that it cannot use.
+    test "one invalid parameter makes the whole link invalid" do
+      foreign_topic = "xt=urn:sha1:" <> String.duplicate("A", 32)
+      invalid = ["dn=%", "xl=x", "so=x", "so=2-1", "x.pe=h", "x=%", "%=x"]
+
+      for parameter <- [foreign_topic, "xt=x" | invalid] do
+        assert check("magnet:?#{@btih}&#{parameter}") == :error
+        assert check("magnet:?#{parameter}&#{@btih}") == :error
+      end
+    end
+
+    test "numbers have at most 20 digits" do
+      for {digits, valid?} <- [{20, true}, {21, false}],
+          number = String.duplicate("9", digits),
+          parameter <- ["xl=" <> number, "so=" <> number, "so=0-" <> number] do
+        assert match?({:ok, _}, parse(parameter)) == valid?
+      end
+    end
+  end
+
   # The parameter at the end keeps the value under test away from the end of
   # the URI, where whitespace is trimmed.
   defp parse(parameter), do: check("magnet:?#{@btih}&" <> parameter <> "&x=y")
 
+  # The field that a parameter fills, or `:error`.
+  defp field(parameter, field) do
+    with {:ok, magnet} <- parse(parameter), do: {:ok, Map.fetch!(magnet, field)}
+  end
+
   # Whatever is accepted must also survive rendering.
   defp check(uri) do
-    with {:ok, magnet} <- Magnet.parse(uri) do
-      assert magnet |> to_string() |> Magnet.parse() == {:ok, magnet}
-      {:ok, magnet}
+    case Magnet.parse(uri) do
+      {:ok, magnet} ->
+        assert magnet |> to_string() |> Magnet.parse() == {:ok, magnet}
+        {:ok, magnet}
+
+      {:error, %Bento.MagnetError{}} ->
+        :error
     end
   end
 
@@ -334,6 +400,7 @@ defmodule Bento.SpecModel.MagnetTest do
       for(host <- strings(~c"a1.-_:", 4), do: host <> ":80"),
       for(host <- strings(~c"0x1f.", 5), do: host <> ":80"),
       for(host <- strings(~c"0f:.g", 5), do: "[" <> host <> "]:80"),
+      for(host <- strings(~c"[]:1", 5), do: host <> ":80"),
       for(port <- strings(~c"016-\n", 4), do: "h:" <> port),
       for(port <- [65_535, 65_536, 99_999], do: "h:#{port}"),
       for(size <- 62..64, do: String.duplicate("a", size) <> ":80"),
@@ -356,18 +423,19 @@ defmodule Bento.SpecModel.MagnetTest do
         do: "[" <> group.(left) <> gap <> group.(right) <> last <> "]:80"
       )
     ])
+    |> Enum.uniq()
   end
 
   defp select_item(item) do
     case Regex.run(~r/\A([0-9]+)(?:-([0-9]+))?\z/, item) do
       [_, index] -> String.to_integer(index)
       [_, first, last] -> range(String.to_integer(first), String.to_integer(last))
-      nil -> nil
+      nil -> :error
     end
   end
 
   defp range(first, last) when first <= last, do: first..last
-  defp range(_first, _last), do: nil
+  defp range(_first, _last), do: :error
 
   defp strings(alphabet, max) do
     [""]
