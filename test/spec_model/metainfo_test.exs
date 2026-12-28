@@ -137,7 +137,8 @@ defmodule Bento.SpecModel.MetainfoTest do
       end
     end
 
-    # BEP-3 does not mention repeated keys. libtorrent uses the first value, too.
+    # BEP-3 does not mention repeated keys. For v1 torrents, libtorrent uses the
+    # first value, too.
     test "give magnet links the first value of a repeated key" do
       info = "d6:lengthi3e6:lengthi4e4:name1:a4:name1:b6:pieces0:e"
       magnet = Bento.magnet!("d8:announce1:x8:announce1:y4:info#{info}e")

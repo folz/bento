@@ -121,7 +121,10 @@ The bencoded example in BEP-52 is itself invalid: it has `5:length` for
   tests compare the hashes with those of the original bytes.
 * BEP-52 wants a newer `meta version` to be reported "before performing other
   validations". If the keys are not sorted, `torrent/1` reports that instead.
-* If a key is repeated, `magnet/1` uses the first value, as libtorrent does.
+* `magnet/1` uses the first value of a repeated key, as libtorrent does for v1
+  torrents. There are two exceptions: a repeated `info` is an error, and a file
+  that a v2 file tree lists twice is counted twice. libtorrent refuses v2
+  torrents with repeated or unsorted keys in the info dictionary.
 * `magnet/1` does not count padding files and symlinks towards the length, not
   even in v2 file trees, where no BEP defines `attr`. libtorrent refuses v2
   torrents with padding files there.
