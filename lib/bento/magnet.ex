@@ -614,10 +614,15 @@ defmodule Bento.Magnet do
       message: "#{field} must be a proper list, got the tail: #{bound(tail)}"
   end
 
+  # Leaves out empty strings. Refuses too many items before they are rendered,
+  # because the parameters take far more memory than the list.
+  defp present!(list, field) do
+    list |> proper!(field) |> Enum.reject(&(&1 == "")) |> limited!("parameters")
+  end
+
   defp list_params(key, values, field) when is_list(values) do
-    Enum.flat_map(proper!(values, field), fn
-      "" -> []
-      value when is_binary(value) -> [key <> "=" <> URI.encode_www_form(value)]
+    Enum.map(present!(values, field), fn
+      value when is_binary(value) -> key <> "=" <> URI.encode_www_form(value)
       value -> raise MagnetError, message: "#{field} must be strings, got: #{bound(value)}"
     end)
   end
@@ -678,9 +683,8 @@ defmodule Bento.Magnet do
     # Colons and brackets are conventionally left raw in x.pe values.
     # peer!/1 enforces the BEP-9 host:port form, so rendered URIs always
     # parse back.
-    Enum.flat_map(proper!(peers, "peers"), fn
-      "" -> []
-      peer when is_binary(peer) -> ["x.pe=" <> URI.encode(peer!(peer), &peer_char?/1)]
+    Enum.map(present!(peers, "peers"), fn
+      peer when is_binary(peer) -> "x.pe=" <> URI.encode(peer!(peer), &peer_char?/1)
       peer -> raise MagnetError, message: "peers must be strings, got: #{bound(peer)}"
     end)
   end

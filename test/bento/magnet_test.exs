@@ -443,6 +443,30 @@ defmodule Bento.MagnetTest do
       end
     end
 
+    test "counts the items of a list before it renders them" do
+      for {field, item} <- [
+            trackers: "a",
+            web_seeds: "a",
+            acceptable_sources: "a",
+            exact_sources: "a",
+            keywords: "a",
+            select_only: 1,
+            peers: "a:1"
+          ] do
+        items = List.duplicate(item, 10_000) ++ [:invalid]
+
+        assert_raise MagnetError, ~r/^Too many .*, the limit is 10000$/, fn ->
+          Magnet.to_string(struct(%Magnet{info_hash: @raw}, [{field, items}]))
+        end
+      end
+    end
+
+    test "does not count empty strings, which it leaves out" do
+      empty = List.duplicate("", 10_001)
+      magnet = %Magnet{info_hash: @raw, trackers: empty ++ ["t"], peers: empty ++ ["a:1"]}
+      assert Magnet.to_string(magnet) == "magnet:?xt=urn:btih:#{@hex}&tr=t&x.pe=a:1"
+    end
+
     test "renders values up to the parser's 20-digit integer limit" do
       magnet = %Magnet{
         info_hash: @raw,
