@@ -22,6 +22,12 @@ defmodule BentoTest do
     assert {:error, %Bento.EncodeError{}} = Bento.encode_to_iodata(42.0)
   end
 
+  test "encode_to_iodata does not join the parts of a container" do
+    assert {:ok, iodata} = Bento.encode_to_iodata(["foo", 1])
+    assert is_list(iodata)
+    assert is_list(Bento.encode_to_iodata!(["foo", 1]))
+  end
+
   test "decode_prefix! raises on invalid input" do
     assert_raise Bento.SyntaxError, fn -> Bento.decode_prefix!("x") end
   end
