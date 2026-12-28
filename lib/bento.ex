@@ -180,6 +180,10 @@ defmodule Bento do
       iex> path = Path.join(["name", "..", "..", ".bashrc"])
       iex> Path.safe_relative(path, "/downloads")
       :error
+
+  If it returns `{:ok, path}`, append that path to the download directory
+  with `Path.join/2`. `Path.expand/2` would turn a leading `~` into the home
+  directory.
   """
   @spec torrent(iodata()) :: {:ok, Metainfo.Torrent.t()} | failure
         when failure: {:error, Decoder.decode_err() | String.t()}
