@@ -139,6 +139,20 @@ defmodule Bento.MagnetTest do
       end
     end
 
+    # 32 characters of padded base32 are only 19, 18, 17 or 16 bytes, and "1"
+    # is not in the alphabet.
+    test "rejects base32 info-hashes with padding or other characters" do
+      for ending <- ["=", "===", "====", "======", "1"],
+          base32 <- [@base32, String.downcase(@base32)],
+          v2 <- ["", "&xt=urn:btmh:1220" <> @v2_hex] do
+        hash = binary_part(base32, 0, 32 - byte_size(ending)) <> ending
+        message = "Invalid v1 info-hash, bad base32: #{inspect(hash)}"
+
+        assert Magnet.parse("magnet:?xt=urn:btih:" <> hash <> v2) ==
+                 {:error, %MagnetError{message: message}}
+      end
+    end
+
     test "rejects repeated single-valued parameters" do
       base = "magnet:?xt=urn:btih:#{@hex}"
 
@@ -198,7 +212,17 @@ defmodule Bento.MagnetTest do
             "#{String.duplicate("a", 64)}:6881",
             "%5Bzz::1%5D:6881",
             "%5B1.2.3.4%5D:6881",
-            "%5B1:2:3%5D:6881"
+            "%5B1:2:3%5D:6881",
+            # Neither IPv4 literals nor hostnames
+            "256.0.0.1:6881",
+            "192.0.2:6881",
+            "192.0.2.7.1:6881",
+            "192.0.2.07:6881",
+            "3221225991:6881",
+            "0x7f.0.0.1:6881",
+            "127.0x.1:6881",
+            "192.0.2.0X7:6881",
+            "0xC0000207:6881"
           ] do
         assert {:error, %MagnetError{message: "Invalid peer address" <> _}} =
                  Magnet.parse("magnet:?xt=urn:btih:#{@hex}&x.pe=#{peer}")
@@ -208,13 +232,31 @@ defmodule Bento.MagnetTest do
     test "accepts hostname, IPv4, and bracketed IPv6 peer addresses" do
       peers = [
         "tracker-1.example.com:6881",
+        "192.0.2.7.example.com:6881",
+        "0x7f.0x.example.com:6881",
+        "0x7g:6881",
         "192.0.2.7:6881",
+        "255.255.255.255:6881",
         "[2001:db8::1]:6881",
         "[::ffff:192.0.2.7]:6881"
       ]
 
       query = Enum.map_join(peers, &("&x.pe=" <> URI.encode_www_form(&1)))
       assert Magnet.parse!("magnet:?xt=urn:btih:#{@hex}" <> query).peers == peers
+    end
+
+    test "limits peer hostnames to 253 bytes" do
+      # The last label is within its own limit of 63 either way.
+      [longest, too_long] =
+        for last <- [61, 62] do
+          Enum.map_join([63, 63, 63, last], ".", &String.duplicate("a", &1)) <> ":6881"
+        end
+
+      uri = "magnet:?xt=urn:btih:#{@hex}&x.pe="
+      assert Magnet.parse!(uri <> longest).peers == [longest]
+
+      assert {:error, %MagnetError{message: "Invalid peer address" <> _}} =
+               Magnet.parse(uri <> too_long)
     end
 
     test "error messages stay bounded on oversized values" do
@@ -293,12 +335,43 @@ defmodule Bento.MagnetTest do
             %Magnet{info_hash: @raw, select_only: [Integer.pow(10, 20)]},
             %Magnet{info_hash: @raw, select_only: [1..Integer.pow(10, 20)]},
             %Magnet{info_hash: @raw, length: Integer.pow(10, 20)},
+            %Magnet{info_hash: @raw, peers: ["256.0.0.1:6881"]},
             %Magnet{info_hash: @raw, peers: ["nohost"]},
             %Magnet{info_hash: @raw, peers: ["host:99999"]},
             %Magnet{info_hash: @raw, peers: ["2001:db8::1:6881"]}
           ] do
         assert_raise MagnetError, fn -> Magnet.to_string(magnet) end
       end
+    end
+
+    # Where parse/1 splits kt: all Unicode whitespace but no-break spaces.
+    @separators [0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0x1680] ++
+                  Enum.to_list(0x2000..0x2006) ++
+                  [0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x205F, 0x3000]
+
+    test "raises on keywords that parse/1 would split" do
+      for char <- @separators,
+          space = <<char::utf8>>,
+          keyword <- [space, space <> "b", "a" <> space, "a" <> space <> "b", <<0xFF>> <> space] do
+        uri = "magnet:?xt=urn:btih:#{@hex}&kt=#{URI.encode_www_form(keyword)}"
+        assert Magnet.parse!(uri).keywords != [keyword]
+
+        for keywords <- [[keyword], ["a", keyword]] do
+          assert_raise MagnetError, ~r/^keywords must not contain whitespace/, fn ->
+            Magnet.to_string(%Magnet{info_hash: @raw, keywords: keywords})
+          end
+        end
+      end
+    end
+
+    test "renders keywords that parse/1 keeps whole" do
+      # Every other character up to U+30FF, and bytes that are not UTF-8,
+      # including the parts of a U+3000.
+      characters = for char <- Enum.to_list(0..0x30FF) -- @separators, do: <<char::utf8>>
+      keywords = characters ++ ["\uFEFF", "&b=c#d", <<0xFF>>, <<0xE3, 0x80>>, <<0x80>>]
+
+      magnet = %Magnet{info_hash: @raw, keywords: keywords}
+      assert magnet |> Magnet.to_string() |> Magnet.parse!() == magnet
     end
 
     test "renders values up to the parser's 20-digit integer limit" do
@@ -309,6 +382,39 @@ defmodule Bento.MagnetTest do
       }
 
       assert magnet |> Magnet.to_string() |> Magnet.parse!() == magnet
+    end
+
+    test "raises on improper lists" do
+      for field <- [
+            :trackers,
+            :web_seeds,
+            :acceptable_sources,
+            :exact_sources,
+            :keywords,
+            :select_only,
+            :peers
+          ] do
+        magnet = struct(%Magnet{info_hash: @raw}, [{field, Enum.to_list(0..99) ++ 100}])
+        message = "#{field} must be a proper list, got the tail: 100"
+
+        assert_raise MagnetError, message, fn -> Magnet.to_string(magnet) end
+      end
+    end
+
+    @tag timeout: 10_000
+    test "errors describe lists that only start like a charlist" do
+      # `inspect/2` raises for the first one, and never returns for the second.
+      for length <- [32, 4096], list = List.duplicate(?a, length) ++ [0.5] do
+        for fields <- [[display_name: list], [trackers: [list]], [peers: ["a:1" | {list}]]] do
+          assert_raise MagnetError, ~r/got.*\[97, 97, 97, /, fn ->
+            Magnet.to_string(struct(%Magnet{info_hash: @raw}, fields))
+          end
+        end
+      end
+
+      assert_raise MagnetError, ~S(dn must be a string, got: ~c"name"), fn ->
+        Magnet.to_string(%Magnet{info_hash: @raw, display_name: ~c"name"})
+      end
     end
 
     test "keeps error messages bounded for huge integers" do
@@ -435,6 +541,31 @@ defmodule Bento.MagnetTest do
       assert Magnet.from_torrent!(data).length == 150
     end
 
+    test "excludes BEP-47 symlinks from the length, whether they have one or not" do
+      for attributes <- [
+            %{"attr" => "l"},
+            # The flags come in any order.
+            %{"attr" => "xl"},
+            %{"attr" => "lx"},
+            %{"attr" => "l", "length" => 100}
+          ] do
+        symlink = Map.put(attributes, "symlink path", ["a"])
+        files = [%{"length" => 100, "path" => ["a"]}, Map.put(symlink, "path", ["b"])]
+
+        tree = %{
+          "a" => %{"" => %{"length" => 100, "pieces root" => <<0::256>>}},
+          "b" => %{"" => symlink}
+        }
+
+        for info <- [
+              %{"files" => files, "pieces" => <<0::160>>},
+              %{"file tree" => tree, "meta version" => 2}
+            ] do
+          assert Magnet.from_torrent!(Bento.encode!(%{"info" => info})).length == 100
+        end
+      end
+    end
+
     test "builds a hybrid magnet link from a BEP-52 hybrid torrent" do
       data =
         Bento.encode!(%{
@@ -461,7 +592,12 @@ defmodule Bento.MagnetTest do
             "a.txt" => %{"" => %{"length" => 10, "pieces root" => <<0::256>>}},
             "b.txt" => %{"" => %{"length" => 20, "pieces root" => <<1::256>>}}
           },
-          "c.txt" => %{"" => %{"length" => 30, "pieces root" => <<2::256>>}}
+          "c.txt" => %{"" => %{"length" => 30, "pieces root" => <<2::256>>}},
+          "empty" => %{},
+          # A directory with a single entry is not a file.
+          "one" => %{
+            "sub" => %{"d.txt" => %{"" => %{"length" => 40, "pieces root" => <<3::256>>}}}
+          }
         },
         "meta version" => 2,
         "name" => "x",
@@ -473,7 +609,27 @@ defmodule Bento.MagnetTest do
 
       assert magnet.info_hash == nil
       assert magnet.info_hash_v2 == :crypto.hash(:sha256, Bento.encode!(info))
-      assert magnet.length == 60
+      assert magnet.length == 100
+    end
+
+    test "gives no length for file trees that BEP-52 forbids" do
+      file = %{"" => %{"length" => 42, "pieces root" => <<0::256>>}}
+
+      for tree <- [
+            # The root is a file.
+            file,
+            # A file has siblings.
+            %{"x" => Map.put(file, "y", file)},
+            # A file or a directory has an empty name.
+            %{"" => file},
+            %{"" => %{"y" => file}},
+            %{"x" => %{"" => file, "y" => file}},
+            # The attributes of a file are not a dictionary.
+            %{"x" => %{"" => 42}}
+          ] do
+        info = %{"file tree" => tree, "meta version" => 2}
+        assert Magnet.from_torrent!(Bento.encode!(%{"info" => info})).length == nil
+      end
     end
 
     test "returned strings do not retain the torrent binary" do
@@ -528,6 +684,16 @@ defmodule Bento.MagnetTest do
       # An info dictionary that is neither v1 nor v2.
       assert {:error, %MagnetError{}} =
                Magnet.from_torrent(Bento.encode!(%{"info" => %{"name" => "x"}}))
+    end
+
+    test "rejects torrents of a newer meta version" do
+      v1 = %{"length" => 1, "name" => "x", "pieces" => <<0::160>>}
+
+      for info <- [%{"meta version" => 3}, Map.put(v1, "meta version", 3)] do
+        data = Bento.encode!(%{"info" => info})
+        assert {:error, %MagnetError{message: msg}} = Magnet.from_torrent(data)
+        assert msg == "Unsupported metainfo file: meta version 3"
+      end
     end
 
     test "rejects duplicate info dictionaries" do

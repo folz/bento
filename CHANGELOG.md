@@ -27,10 +27,22 @@ edge-case behaviors changed, so this is a major release.
   requirements by default (continuing the behavior introduced on the
   1.x line after the 1.0 release); the new `dicts: :lenient` option
   restores the old lenient behavior for non-conforming files.
+* `Bento.torrent/1` and `Bento.Metainfo.info/1` check that the info
+  dictionary follows BEP-3. Previously they accepted any with a `length`
+  or `files` key, even if the length was negative or `pieces` was
+  missing. Torrents with a `root hash` instead of `pieces` (BEP-30) are
+  therefore refused as well.
 * Decoded integers are limited to 1024 digits by default to avoid
   excessive big-integer conversion cost on adversarial input.
   Configurable via the `:decoding_integer_digit_limit` application
   environment key (compile-time).
+* `Bento.torrent/1` returns `nil` for a missing `announce-list` or
+  `creation date`, instead of `[[]]` and 1970-01-01. These are the new
+  defaults of `Bento.Metainfo.Torrent`, so `Bento.decode/2` with
+  `as: %Bento.Metainfo.Torrent{}` no longer converts the `creation date`
+  to a `DateTime`; only `Bento.torrent/1` does.
+* Encoding a `Bento.Metainfo` struct leaves out fields that are `nil`,
+  also those of its `files`, instead of writing them as the string `null`.
 * The internal `Bento.Encode.__using__/1` macro (an undocumented
   implementation detail) was removed.
 
@@ -64,6 +76,9 @@ edge-case behaviors changed, so this is a major release.
   (plus `!` variants): the v1 (SHA-1) and v2 (SHA-256) info-hashes of
   a metainfo file, computed over the exact bytes of its info
   dictionary - correct even for non-canonical files.
+* `Bento.torrent/1` reports BEP-52 torrents without a v1 part as
+  "v2-only torrents are not supported". Previously they were "missing
+  info.files or info.length".
 * `:keys` decode option: `:strings` (default), `:atoms`, `:atoms!`, or
   a custom function applied to every dictionary key.
 * `:strings` decode option: `:reference` (default) returns
@@ -96,9 +111,13 @@ edge-case behaviors changed, so this is a major release.
 
 ### Fixed
 
+* `Bento.torrent/1` refuses torrents with a `meta version` newer than 2,
+  as BEP-52 requires, instead of decoding them as v1 torrents.
 * Parse errors no longer embed the entire remaining input in the
   error/exception message (previously a truncated multi-megabyte file
   produced a multi-megabyte message).
+* `Bento.encode/2` returns `{:error, %Bento.EncodeError{}}` for improper
+  lists instead of raising a `FunctionClauseError`.
 
 ## 1.0.0 and earlier
 

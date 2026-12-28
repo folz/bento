@@ -74,7 +74,9 @@ defmodule Bento.Magnet do
   their base parameter, in document order.
   """
 
+  alias Bento.Encode
   alias Bento.MagnetError
+  alias Bento.Metainfo
   alias Bento.OrderedDict
 
   @type select_item :: non_neg_integer() | Range.t()
@@ -299,10 +301,12 @@ defmodule Bento.Magnet do
     end
   end
 
+  # `padding: false` makes "=" optional instead of refusing it, so 32
+  # characters that include padding decode to fewer than 20 bytes.
   defp btih!(string) when byte_size(string) == 32 do
     case Base.decode32(string, case: :mixed, padding: false) do
-      {:ok, hash} -> hash
-      :error -> raise MagnetError, message: "Invalid v1 info-hash, bad base32: #{bound(string)}"
+      {:ok, <<hash::binary-size(20)>>} -> hash
+      _ -> raise MagnetError, message: "Invalid v1 info-hash, bad base32: #{bound(string)}"
     end
   end
 
@@ -360,9 +364,16 @@ defmodule Bento.Magnet do
   end
 
   # RFC 1123 hostname: dot-separated alphanumeric labels of up to 63
-  # characters, hyphens allowed inside. IPv4 literals match it too.
+  # characters, hyphens allowed inside.
   @peer_label ~S"[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
   @peer_host_regex Regex.compile!("^#{@peer_label}(\\.#{@peer_label})*\\z")
+
+  # Only numbers, decimal or hexadecimal: no hostname, because no top-level
+  # domain is a number (RFC 1123, 2.1), and many programs read these as an
+  # address. For example, "0x7f.1" is 127.0.0.1 to `getaddrinfo`, and so is
+  # "127.0x.1" to URL parsers.
+  @peer_number ~S"(0[xX][0-9a-fA-F]*|[0-9]+)"
+  @peer_numbers_regex Regex.compile!("^#{@peer_number}(\\.#{@peer_number})*\\z")
 
   # BEP-9 hosts: a hostname or IPv4 literal, or a bracketed IPv6
   # literal - unbracketed IPv6 would be ambiguous with the port.
@@ -374,7 +385,17 @@ defmodule Bento.Magnet do
   end
 
   defp valid_peer_host?(host) do
-    byte_size(host) in 1..253 and Regex.match?(@peer_host_regex, host)
+    cond do
+      byte_size(host) > 253 -> false
+      Regex.match?(@peer_numbers_regex, host) -> ipv4_literal?(host)
+      true -> Regex.match?(@peer_host_regex, host)
+    end
+  end
+
+  # Strict: four decimal numbers without leading zeros, which many programs
+  # read as octal.
+  defp ipv4_literal?(host) do
+    match?({:ok, _}, :inet.parse_ipv4strict_address(String.to_charlist(host)))
   end
 
   defp ipv6_literal?(inner) do
@@ -434,7 +455,7 @@ defmodule Bento.Magnet do
     end
   end
 
-  defp bound(value), do: inspect(value, printable_limit: 32, limit: 8)
+  defp bound(value), do: Encode.describe(value, printable_limit: 32, limit: 8)
 
   @doc """
   Render a magnet URI, raising `Bento.MagnetError` if the struct holds
@@ -517,8 +538,20 @@ defmodule Bento.Magnet do
           "#{@max_integer_digits} digits, got: #{bound(length)}"
   end
 
+  # Returns the list if it is a proper one. For others, `Enum` would raise a
+  # `FunctionClauseError`.
+  defp proper!(list, field), do: proper!(list, field, list)
+
+  defp proper!([_ | tail], field, list), do: proper!(tail, field, list)
+  defp proper!([], _field, list), do: list
+
+  defp proper!(tail, field, _list) do
+    raise MagnetError,
+      message: "#{field} must be a proper list, got the tail: #{bound(tail)}"
+  end
+
   defp list_params(key, values, field) when is_list(values) do
-    Enum.flat_map(values, fn
+    Enum.flat_map(proper!(values, field), fn
       "" -> []
       value when is_binary(value) -> [key <> "=" <> URI.encode_www_form(value)]
       value -> raise MagnetError, message: "#{field} must be strings, got: #{bound(value)}"
@@ -532,9 +565,10 @@ defmodule Bento.Magnet do
 
   defp keywords_param(keywords) when is_list(keywords) do
     words =
-      Enum.map(keywords, fn
+      Enum.map(proper!(keywords, "keywords"), fn
         word when is_binary(word) and word != "" ->
-          if word =~ ~r/\s/ do
+          # Split like parse/1 does, which also splits at Unicode whitespace.
+          if String.split(word) != [word] do
             raise MagnetError, message: "keywords must not contain whitespace: #{bound(word)}"
           end
 
@@ -553,6 +587,7 @@ defmodule Bento.Magnet do
   defp select_only_param([]), do: []
 
   defp select_only_param(items) when is_list(items) do
+    items = proper!(items, "select_only")
     # Digits, commas and dashes are query-safe; emitted raw, as BEP-53 shows.
     ["so=" <> Enum.map_join(items, ",", &select_item_string/1)]
   end
@@ -579,7 +614,7 @@ defmodule Bento.Magnet do
     # Colons and brackets are conventionally left raw in x.pe values.
     # peer!/1 enforces the BEP-9 host:port form, so rendered URIs always
     # parse back.
-    Enum.flat_map(peers, fn
+    Enum.flat_map(proper!(peers, "peers"), fn
       "" -> []
       peer when is_binary(peer) -> ["x.pe=" <> URI.encode(peer!(peer), &peer_char?/1)]
       peer -> raise MagnetError, message: "peers must be strings, got: #{bound(peer)}"
@@ -606,8 +641,8 @@ defmodule Bento.Magnet do
   `info_hash_v2`, and hybrid torrents both. The display name, length,
   trackers (`announce-list` falling back to `announce`), and web seeds
   (`url-list`) are carried over when present, as copies - keeping the
-  returned struct does not retain the input binary. BEP-47 padding
-  files do not count toward the length.
+  returned struct does not retain the input binary. In a list or tree of
+  files, BEP-47 padding files and symlinks do not count toward the length.
 
       iex> data = Bento.encode!(%{
       ...>   "announce" => "http://tracker.example.com/announce",
@@ -621,7 +656,7 @@ defmodule Bento.Magnet do
 
   Returns `{:error, %Bento.SyntaxError{}}` when the input isn't valid
   Bencoding, and `{:error, %Bento.MagnetError{}}` when it is not a
-  torrent metainfo dictionary.
+  torrent metainfo dictionary or has a `meta version` newer than 2.
   """
   @spec from_torrent(iodata()) :: {:ok, t()} | failure
         when failure: {:error, MagnetError.t() | Bento.SyntaxError.t()}
@@ -654,7 +689,7 @@ defmodule Bento.Magnet do
     case Enum.count(meta, fn {key, _} -> key == "info" end) do
       1 ->
         case OrderedDict.fetch(meta, "info") do
-          {:ok, %OrderedDict{} = info} -> {:ok, info}
+          {:ok, %OrderedDict{} = info} -> check_version(info)
           {:ok, _other} -> invalid_metainfo("info is not a dictionary")
         end
 
@@ -667,6 +702,12 @@ defmodule Bento.Magnet do
   end
 
   defp fetch_info(_other), do: invalid_metainfo("not a dictionary")
+
+  defp check_version(info) do
+    with {:error, message} <- Metainfo.check_version(info) do
+      {:error, %MagnetError{message: message}}
+    end
+  end
 
   defp invalid_metainfo(reason) do
     {:error, %MagnetError{message: "Invalid metainfo file: #{reason}"}}
@@ -741,7 +782,7 @@ defmodule Bento.Magnet do
   end
 
   defp add_file_length(file, total) do
-    if padding_file?(file) do
+    if no_content?(file) do
       {:cont, {:ok, total}}
     else
       case single_file_length(file) do
@@ -752,16 +793,19 @@ defmodule Bento.Magnet do
   end
 
   # BEP-47: an "attr" containing "p" marks a padding file - alignment
-  # filler, not content - so it does not count toward the exact length.
-  defp padding_file?(file) do
+  # filler, not content - and "l" a symlink, whose length is always zero
+  # and may be missing. Neither counts toward the exact length.
+  defp no_content?(file) do
     case OrderedDict.fetch(file, "attr") do
-      {:ok, attr} when is_binary(attr) -> String.contains?(attr, "p")
+      {:ok, attr} when is_binary(attr) -> String.contains?(attr, ["p", "l"])
       _ -> false
     end
   end
 
-  # BEP-52 file tree: a file is a `""` key holding its attributes, any
-  # other key is a directory holding a subtree.
+  # BEP-52 file tree: every key is the name of a file or a directory. A
+  # file is a dictionary holding its attributes under a `""` key and
+  # nothing else: it "must not have any sibling entries", and the root
+  # must not be a file.
   defp file_tree_length(info) do
     case OrderedDict.fetch(info, "file tree") do
       {:ok, %OrderedDict{} = tree} -> tree_length(tree)
@@ -769,12 +813,9 @@ defmodule Bento.Magnet do
     end
   end
 
-  defp tree_length(%OrderedDict{} = node) do
-    Enum.reduce_while(node, {:ok, 0}, fn
-      {"", %OrderedDict{} = file}, {:ok, total} ->
-        add_file_length(file, total)
-
-      {_name, %OrderedDict{} = child}, {:ok, total} ->
+  defp tree_length(%OrderedDict{} = directory) do
+    Enum.reduce_while(directory, {:ok, 0}, fn
+      {name, %OrderedDict{} = child}, {:ok, total} when name != "" ->
         add_tree_length(child, total)
 
       _other, _acc ->
@@ -782,8 +823,12 @@ defmodule Bento.Magnet do
     end)
   end
 
-  defp add_tree_length(child, total) do
-    case tree_length(child) do
+  defp add_tree_length(%OrderedDict{values: [{"", %OrderedDict{} = file}]}, total) do
+    add_file_length(file, total)
+  end
+
+  defp add_tree_length(directory, total) do
+    case tree_length(directory) do
       {:ok, length} -> {:cont, {:ok, total + length}}
       :error -> {:halt, :error}
     end

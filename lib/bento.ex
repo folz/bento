@@ -103,7 +103,9 @@ defmodule Bento do
     * `:keys` - controls how dictionary keys are decoded: `:strings`
       (default), `:atoms`, `:atoms!`, or a function taking the key
       string. Note `:atoms` creates atoms at runtime, which is unsafe
-      on untrusted input.
+      on untrusted input. With `:atoms` and `:atoms!`, a key that cannot
+      be an atom is a syntax error. `:atoms!` raises an `ArgumentError`
+      for unknown atoms.
 
     * `:strings` - `:reference` (default) returns sub-binaries into the
       input; `:copy` copies every string, which avoids keeping the whole
@@ -161,25 +163,38 @@ defmodule Bento do
   end
 
   @doc """
-  Like `decode`, but ensures the data is a valid torrent metainfo file.
+  Like `decode`, but ensures the data is a torrent metainfo file with a
+  valid info dictionary.
+
+  Only the v1 part of a torrent is decoded. BEP-52 torrents without one
+  (v2-only) return an error; use `magnet/1` or
+  `Bento.Metainfo.info_hash_v2/1` for those.
   """
   @spec torrent(iodata()) :: {:ok, Metainfo.Torrent.t()} | failure
         when failure: {:error, Decoder.decode_err() | String.t()}
   def torrent(iodata) do
     with {:ok, decoded} <- decode(iodata, as: %Metainfo.Torrent{}),
          {:ok, info} <- Metainfo.info(decoded) do
-      {:ok, struct(decoded, info: info)}
+      {:ok, struct(decoded, info: info, "creation date": creation_date(decoded))}
     end
   end
 
   @doc """
-  Like `decode!`, but ensures the data is a valid torrent metainfo file.
+  Like `torrent/1`, but raises an exception on error.
   """
   @spec torrent!(iodata()) :: Metainfo.Torrent.t() | no_return()
   def torrent!(iodata) do
     decoded = decode!(iodata, as: %Metainfo.Torrent{})
-    struct(decoded, info: Metainfo.info!(decoded))
+    struct(decoded, info: Metainfo.info!(decoded), "creation date": creation_date(decoded))
   end
+
+  # The `:as` option takes the types to convert to from the defaults of a
+  # struct, but a missing date has to stay `nil`.
+  defp creation_date(%Metainfo.Torrent{"creation date": date}) when is_integer(date) do
+    Decoder.transform(date, as: ~U[1970-01-01 00:00:00Z])
+  end
+
+  defp creation_date(%Metainfo.Torrent{"creation date": date}), do: date
 
   @doc """
   Build a magnet link from the raw bytes of a torrent metainfo file.
