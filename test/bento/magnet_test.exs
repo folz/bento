@@ -249,7 +249,7 @@ defmodule Bento.MagnetTest do
       # The last label is within its own limit of 63 either way.
       [longest, too_long] =
         for last <- [61, 62] do
-          Enum.map_join([63, 63, 63, last], ".", &String.duplicate("a", &1)) <> ":6881"
+          Enum.map_join([63, 63, 63, last], ".", &String.duplicate("a", &1)) <> ":65535"
         end
 
       uri = "magnet:?xt=urn:btih:#{@hex}&x.pe="
@@ -285,28 +285,32 @@ defmodule Bento.MagnetTest do
     end
 
     test "takes little memory for adversarial input" do
-      many = &String.duplicate(&1, 500_000)
+      separators = ~w(& = + : , - . ? # [ ])
+      units = ["&tr=a", "&kt=a"] ++ separators ++ Enum.map(separators, &("0" <> &1))
 
-      for params <- [
-            many.("&"),
-            many.("&a"),
-            many.("&tr=a"),
-            "&kt=" <> many.("+"),
-            "&kt=" <> many.("a+"),
-            many.("&kt=a"),
-            "&so=0" <> many.(","),
-            "&so=0" <> many.(",0")
-          ] do
-        uri = "magnet:?xt=urn:btih:#{@hex}" <> params
+      for {before, rest} <- [
+            {"&", ""},
+            {"&", "=a"},
+            {"&xt=urn:btmh:", ""},
+            {"&dn=", ""},
+            {"&xl=", ""},
+            {"&kt=", ""},
+            {"&so=0", ""},
+            {"&x.pe=", ""},
+            {"&x.pe=[", "]:1"}
+          ],
+          unit <- units do
+        uri = "magnet:?xt=urn:btih:#{@hex}" <> before <> String.duplicate(unit, 100_000) <> rest
 
         {pid, ref} =
           spawn_monitor(fn ->
-            # In words, so 8 MB. A list of all parts would take several times that.
-            Process.flag(:max_heap_size, %{size: 1_000_000, kill: true, error_logger: false})
+            # In words, so 4 MB. A list of all parts does not fit in there.
+            Process.flag(:max_heap_size, %{size: 500_000, kill: true, error_logger: false})
             Magnet.parse(uri)
           end)
 
-        assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
+        assert_receive {:DOWN, ^ref, :process, ^pid, reason}, 10_000
+        assert {before, unit, reason} == {before, unit, :normal}
       end
     end
 

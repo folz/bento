@@ -95,13 +95,13 @@ if Code.ensure_loaded?(ExUnitProperties) do
     property "magnet keywords are split like with String.split/1" do
       # All whitespace, some characters next to it, and other bytes.
       ranges = [0x08..0x21, 0x84..0xA1, 0x1680, 0x1FFF..0x200B, 0x2027..0x2030, 0x205F, 0x3000]
+      value = map(list_of(one_of([string(ranges), binary()])), &Enum.join/1)
 
-      check all(parts <- list_of(one_of([string(ranges), binary()]))) do
-        keywords = Enum.join(parts)
-        hash = String.duplicate("a", 40)
-        uri = "magnet:?xt=urn:btih:#{hash}&kt=#{URI.encode_www_form(keywords)}"
+      check all(values <- list_of(value, max_length: 3)) do
+        params = Enum.map_join(values, &"&kt=#{URI.encode_www_form(&1)}")
+        uri = "magnet:?xt=urn:btih:#{String.duplicate("a", 40)}" <> params
 
-        assert Bento.Magnet.parse!(uri).keywords == String.split(keywords)
+        assert Bento.Magnet.parse!(uri).keywords == Enum.flat_map(values, &String.split/1)
       end
     end
 

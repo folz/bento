@@ -69,7 +69,7 @@ defmodule Bento.Magnet do
       cannot force large big-integer conversions,
     * a URI is limited to 10,000 parameters (including ignored ones),
       10,000 keywords and 10,000 select-only items, so adversarial input
-      cannot take up many times its own size in memory.
+      cannot force huge lists.
 
   The same bounds apply when rendering, so rendered URIs always parse back.
 
@@ -117,9 +117,9 @@ defmodule Bento.Magnet do
   @max_integer_value Integer.pow(10, @max_integer_digits)
 
   # Bounds the number of parameters, keywords and select-only items in the
-  # same way. In a URI, each can be as short as two bytes, but in a list it
-  # takes at least 40, and several times that while the list grows. So
-  # strings must not be split into more parts than this, either.
+  # same way. An item can be a single byte in a URI, but takes dozens in a
+  # list, and several times that while the list grows. So strings must not be
+  # split into more parts than this, either.
   @max_items 10_000
 
   @doc """
@@ -170,17 +170,18 @@ defmodule Bento.Magnet do
         web_seeds: Enum.reverse(magnet.web_seeds),
         acceptable_sources: Enum.reverse(magnet.acceptable_sources),
         exact_sources: Enum.reverse(magnet.exact_sources),
-        keywords: magnet.keywords |> Enum.reverse() |> Enum.join(" ") |> words!(),
+        keywords: magnet.keywords |> Enum.reverse() |> words!(),
         peers: Enum.reverse(magnet.peers)
     }
   end
 
   defp limited!(items, name) do
-    if length(items) > @max_items do
-      raise MagnetError, message: "Too many #{name}, the limit is #{@max_items}"
-    end
-
+    if length(items) > @max_items, do: too_many!(name)
     items
+  end
+
+  defp too_many!(name) do
+    raise MagnetError, message: "Too many #{name}, the limit is #{@max_items}"
   end
 
   defp query!(uri) do
@@ -277,7 +278,7 @@ defmodule Bento.Magnet do
   defp put_param(magnet, "xs", value),
     do: %{magnet | exact_sources: [value | magnet.exact_sources]}
 
-  # Split into words by parse!/1, all values together.
+  # Split into words by parse!/1, since the limit is for all values together.
   defp put_param(magnet, "kt", value), do: %{magnet | keywords: [value | magnet.keywords]}
 
   defp put_param(%{select_only: []} = magnet, "so", value),
@@ -350,12 +351,17 @@ defmodule Bento.Magnet do
     end
   end
 
-  # Like `String.split/1`, which has no `:parts` option.
-  defp words!(string) do
-    string
-    |> Stream.unfold(&next_word/1)
-    |> Enum.take(@max_items + 1)
-    |> limited!("keywords")
+  # Like `Enum.flat_map(values, &String.split/1)`, but stops at the limit.
+  defp words!(values), do: words!(values, [], 0)
+
+  defp words!([], words, _count), do: Enum.reverse(words)
+
+  defp words!([value | values], words, count) do
+    case next_word(value) do
+      nil -> words!(values, words, count)
+      _word when count == @max_items -> too_many!("keywords")
+      {word, rest} -> words!([rest | values], [word | words], count + 1)
+    end
   end
 
   # The characters that `String.split/1` splits at: Unicode whitespace,
@@ -370,7 +376,7 @@ defmodule Bento.Magnet do
 
   defp next_word(string) do
     size = word_size(string, 0)
-    <<word::binary-size(size), rest::binary>> = string
+    <<word::binary-size(^size), rest::binary>> = string
     {word, rest}
   end
 
@@ -405,8 +411,13 @@ defmodule Bento.Magnet do
     end
   end
 
+  # At most 253 bytes for the host and five digits for the port. Checked
+  # first, because looking for the last colon makes a list of all of them.
+  @max_peer_size 253 + 1 + 5
+
   defp peer!(value) do
-    with [host, port] <- split_host_port(value),
+    with true <- byte_size(value) <= @max_peer_size,
+         [host, port] <- split_host_port(value),
          true <- valid_peer_host?(host),
          port when port in 1..65_535 <- port_number(port) do
       value
@@ -776,7 +787,9 @@ defmodule Bento.Magnet do
 
   # Two of these lists and the other parameters are within @max_items, so
   # the struct stays renderable.
-  defp copies(strings), do: strings |> Enum.take(4_000) |> Enum.map(&copy/1)
+  @max_copies div(@max_items * 2, 5)
+
+  defp copies(strings), do: strings |> Enum.take(@max_copies) |> Enum.map(&copy/1)
 
   defp build_magnet(meta, info) do
     info_bytes = Bento.encode!(info)
