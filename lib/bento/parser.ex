@@ -87,9 +87,9 @@ defmodule Bento.Parser do
 
     * `:dicts` - controls how dictionaries are decoded:
 
-      * `:strict` (default) - dictionaries become maps; keys must be
-        unique and in canonical (byte-wise ascending) order, as BEP-3
-        mandates, so decode/encode round-trips are byte-identical.
+      * `:strict` (default) - dictionaries become maps; keys must be in
+        canonical (byte-wise ascending) order, as BEP-3 mandates, and
+        unique, so decode/encode round-trips are byte-identical.
         Out-of-order and duplicate keys are syntax errors naming the
         offending key,
       * `:lenient` - like `:strict` but without the key ordering and
@@ -99,10 +99,12 @@ defmodule Bento.Parser do
         preserving the exact wire order of entries (no checks), so even
         non-canonical input can be re-encoded byte-for-byte.
 
-  Decoded integers are limited to
-  `Application.get_env(:bento, :decoding_integer_digit_limit, 1024)`
-  digits to avoid excessive big-integer conversion cost on adversarial
-  input.
+  Decoded integers are limited to 1024 digits to avoid excessive
+  big-integer conversion cost on adversarial input. The limit is read when
+  Bento is compiled, so it can be changed in `config/config.exs`, but not at
+  runtime:
+
+      config :bento, decoding_integer_digit_limit: 4096
 
   See:
 
@@ -467,9 +469,10 @@ defmodule Bento.Parser do
     value(data, original, skip, [@dict_value, key_fun.(key, skip), key, acc | stack], decode)
   end
 
-  # BEP-3 requires keys to be unique and in byte-wise ascending order,
-  # comparing raw strings. Entries arrive in wire order, so comparing
-  # against the previous raw key suffices.
+  # BEP-3 requires keys to be in byte-wise ascending order, comparing raw
+  # strings. It does not mention duplicate keys, but decoders would not agree
+  # on their value. Entries arrive in wire order, so comparing against the
+  # previous raw key suffices.
   defp verify_key(:strict, prev, key, skip) when is_binary(prev) and prev >= key do
     key_error(key, skip)
   end

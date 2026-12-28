@@ -112,7 +112,7 @@ defmodule Bento do
       input binary alive when decoded values are stored long-term.
 
     * `:dicts` - `:strict` (default) decodes dictionaries as maps and
-      requires unique, canonically sorted keys, as BEP-3 mandates;
+      requires canonically sorted keys, as BEP-3 mandates, and unique ones;
       `:lenient` skips those checks for non-conforming files;
       `:ordered` decodes dictionaries as `Bento.OrderedDict` structs
       preserving wire order.
@@ -169,6 +169,14 @@ defmodule Bento do
   Only the v1 part of a torrent is decoded. BEP-52 torrents without one
   (v2-only) return an error; use `magnet/1` or
   `Bento.Metainfo.info_hash_v2/1` for those.
+
+  File names and paths are returned as they are in the torrent. They can
+  lead out of the download directory, for example with `..`, so check them
+  before writing files. `Path.safe_relative/2` returns `:error` for those:
+
+      iex> path = Path.join(["name", "..", "..", ".bashrc"])
+      iex> Path.safe_relative(path, "/downloads")
+      :error
   """
   @spec torrent(iodata()) :: {:ok, Metainfo.Torrent.t()} | failure
         when failure: {:error, Decoder.decode_err() | String.t()}

@@ -23,10 +23,10 @@ edge-case behaviors changed, so this is a major release.
   output. Two keys that normalize to the same string (such as
   `%{:a => 1, "a" => 2}`) now raise `Bento.EncodeError` instead of
   silently emitting an invalid dictionary with duplicate keys.
-* Decoding enforces the BEP-3 dictionary key ordering and uniqueness
-  requirements by default (continuing the behavior introduced on the
-  1.x line after the 1.0 release); the new `dicts: :lenient` option
-  restores the old lenient behavior for non-conforming files.
+* By default, decoding requires dictionary keys to be sorted, as BEP-3
+  mandates, and unique (continuing the behavior introduced on the 1.x
+  line after the 1.0 release); the new `dicts: :lenient` option restores
+  the old lenient behavior for non-conforming files.
 * `Bento.torrent/1` and `Bento.Metainfo.info/1` check that the info
   dictionary follows BEP-3. Previously they accepted any with a `length`
   or `files` key, even if the length was negative or `pieces` was
@@ -84,8 +84,8 @@ edge-case behaviors changed, so this is a major release.
 * `:strings` decode option: `:reference` (default) returns
   sub-binaries into the input; `:copy` detaches decoded strings from
   the input binary so retained values don't keep large inputs alive.
-* `:dicts` decode option: `:strict` (default; the BEP-3 key ordering
-  and uniqueness requirements), `:lenient` (no key checks, for reading
+* `:dicts` decode option: `:strict` (default; keys must be sorted, as
+  BEP-3 mandates, and unique), `:lenient` (no key checks, for reading
   non-conforming files), or `:ordered` (returns `Bento.OrderedDict`
   structs preserving wire order, enabling byte-faithful re-encoding of
   non-canonical input).

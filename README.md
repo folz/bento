@@ -9,7 +9,7 @@ The parser is a single tail-recursive state machine over the input binary, using
 - Decoding options resolved **once, up front** into functions, keeping the hot loop free of conditionals.
 - [IO list](http://jlouisramblings.blogspot.com/2013/07/problematic-traits-in-erlang.html) encoding, with encoder dispatch on the value's type directly and the `Bento.Encoder` protocol reserved for structs and custom types.
 
-Bento rejects all malformed input - including the out-of-order and duplicate dictionary keys that BEP-3 forbids - with errors that report the **byte position** and the offending byte - never a multi-megabyte error message. This guarantees you're working with a well-formed bencoded file.
+Bento rejects all malformed input - including duplicate dictionary keys, and keys that are not in the order that BEP-3 requires - with errors that report the **byte position** and the offending byte - never a multi-megabyte error message. This guarantees you're working with a well-formed bencoded file.
 
 Encoding always produces **canonical** Bencoding: dictionary keys are normalized to strings, emitted in byte-wise sorted order, and key collisions (like `%{:a => 1, "a" => 2}`) are rejected rather than silently emitting an invalid dictionary - so hashes computed over Bento's output (like torrent info-hashes) are correct.
 
@@ -66,7 +66,7 @@ iex> Bento.decode!("i4x2e")
 
 - `keys: :strings | :atoms | :atoms! | (key -> term)` - how dictionary keys are decoded.
 - `strings: :reference | :copy` - `:reference` (default) returns zero-copy sub-binaries into the input; use `:copy` when decoded values outlive the input (e.g. stored in ETS), so a small retained string doesn't keep a large input binary alive.
-- `dicts: :strict | :lenient | :ordered` - `:strict` (default) requires unique, canonically sorted keys as BEP-3 mandates; `:lenient` skips those checks for non-conforming files; `:ordered` returns `Bento.OrderedDict` structs preserving wire order, so even non-canonical input re-encodes byte-for-byte.
+- `dicts: :strict | :lenient | :ordered` - `:strict` (default) requires canonically sorted keys, as BEP-3 mandates, and unique ones; `:lenient` skips those checks for non-conforming files; `:ordered` returns `Bento.OrderedDict` structs preserving wire order, so even non-canonical input re-encodes byte-for-byte.
 
 ```elixir
 iex> Bento.decode!("d1:bi1e1:ai2ee", dicts: :ordered) |> Bento.encode!()
